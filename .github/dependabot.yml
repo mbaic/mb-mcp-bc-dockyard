@@ -6,6 +6,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # The server multi-targets net11.0 and net10.0 (docs/decisions.md, "Dependabot and lock files").
+    # Stay on the 10.x line of Microsoft.Extensions.* until net10.0 support is dropped.
+    ignore:
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
     groups:
       microsoft-extensions:
         patterns:

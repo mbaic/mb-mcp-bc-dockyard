@@ -93,6 +93,12 @@ Sources: BcContainerHelper source on GitHub (`microsoft/navcontainerhelper`, `ma
 - `Sort-AppFilesByDependencies -containerName -appFiles` returns the file paths in dependency order. `Get-AppJsonFromAppFile -appFile` returns the manifest (`id`, `name`, `publisher`, `version`, `dependencies`) via the AL tool.
 - Dependents are read from `Get-BcContainerAppInfo` output `Dependencies[].AppId` (the property BcContainerHelper's own dependency sorting reads); confirm on a real container (manual checklist).
 
+## Dependabot and lock files
+
+- Merged (squash, CI green on both TFMs and both PowerShell hosts): GitHub Action bumps `checkout` 7.0.1, `setup-dotnet` 6.1.0, `upload-artifact` 7.0.2, `dependency-review-action` 5.0.1 (all keep full-SHA pins; the majors move the actions to Node 24, which GitHub-hosted runners support; none of the changed inputs or behaviours are used here) and the xunit test-tooling group.
+- `Microsoft.Extensions.Hosting` 10.0.15 to 11.0.0 (PR 7) was closed. Cause of the red build: not a net10.0 incompatibility (the 11.0.0 package ships `net10.0` and `net11.0` assets) but `NU1004` in locked-mode restore. Dependabot runs on Linux and rewrote only the server's `packages.lock.json`; the test project's lock file records the server's transitive packages through the project reference and was left stale. Any change to the server's NuGet dependencies therefore needs both lock files regenerated with `generate-lockfiles.yml` (Windows, D14) and committed by hand.
+- Decision: the product runs on net10.0 as a supported fallback, so `Microsoft.Extensions.*` stays on the 10.x line (Dependabot ignores semver-major updates for it) until net10.0 support is dropped, then bump together with the target frameworks and regenerate both lock files. Minor/patch Dependabot PRs for that group will hit the same stale test lock file; regenerate it on the PR branch rather than merging red.
+
 ## Not yet verified (later phases)
 
 - BcContainerHelper cmdlet parameters of the pinned version: stubs and usage are checked by the contract tests in CI (Phase 1a).
