@@ -144,3 +144,11 @@ jobs:
           dotnet pack src/BcDockyard.Mcp -c Release --no-restore -o "$env:RUNNER_TEMP/packages"
           if ($LASTEXITCODE -ne 0) { throw 'dotnet pack failed.' }
           ./.github/scripts/Test-ToolPackage.ps1 -PackageDir "$env:RUNNER_TEMP/packages"
+      - name: Upload the tool package (for local testing, docs/local-testing.md)
+        if: matrix.tfm == 'net11.0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bc-dockyard-tool-package
+          path: ${{ runner.temp }}/packages/BcDockyard.Mcp.*.nupkg
+          if-no-files-found: error
+          retention-days: 30
