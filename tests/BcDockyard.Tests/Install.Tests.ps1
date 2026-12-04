@@ -208,9 +208,93 @@ Describe 'Invoke-BcDockyardInstall' {
         Set-Content -Path $outside -Value 'x'
         $escaped = $outside.Replace('\', '\\')
         $bad = $script:PlanJson -replace '"file":\s*"[^"]*d-up2\.app"', ('"file": "' + $escaped + '"')
-        { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $bad } | Should -Throw -ExpectedMessage '*not part of it*'
+        { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $bad } | Should -Throw -ExpectedMessage '*outside the previewed folder*'
         $relative = $script:PlanJson -replace '"path":\s*"[^"]*a-new\.app"', '"path": "a-new.app"'
         { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $relative } | Should -Throw -ExpectedMessage '*invalid file path*'
         Should -Invoke -CommandName Publish-BcContainerApp -ModuleName BcDockyard -Times 0 -Exactly
+    }
+
+    # Defense in depth: all of these must be rejected by the invariant checks BEFORE the fingerprint is looked at,
+    # so every tampered plan below also carries a wrong fingerprint and must not produce "state changed".
+    Context 'plan invariants' {
+        It 'rejects a traversal path' {
+            $json = Edit-PlanJson $script:PlanJson { param($p) $p.fingerprint = $script:ZeroFingerprint; $p.files[0].path = ($p.folderPath + '\sub\..\a-new.app') }
+            { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $json } | Should -Throw -ExpectedMessage '*non-canonical*'
+        }
+
+        It 'rejects a file outside the previewed folder (also with a prefix that only looks the same)' {
+            $json = Edit-PlanJson $script:PlanJson { param($p) $p.fingerprint = $script:ZeroFingerprint; $p.folderPath = $p.folderPath + '-x' }
+            { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $json } | Should -Throw -ExpectedMessage '*outside the previewed folder*'
+        }
+
+        It 'rejects .alpackages, other extensions, relative and UNC paths' {
+            foreach ($case in @(
+                    @{ Path = '{0}\.alpackages\x.app'; Message = '*alpackages*' },
+                    @{ Path = '{0}\x.txt'; Message = '*invalid file path*' },
+                    @{ Path = 'x.app'; Message = '*invalid file path*' },
+                    @{ Path = '\\server\share\x.app'; Message = '*invalid file path*' })) {
+                $path = $case.Path -f $script:Dir
+                $json = Edit-PlanJson $script:PlanJson { param($p) $p.fingerprint = $script:ZeroFingerprint; $p.files[0].path = $path }
+                { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $json } | Should -Throw -ExpectedMessage $case.Message
+            }
+        }
+
+        It 'rejects a file reached through a junction' {
+            $target = Join-Path $TestDrive ('outside-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $target | Out-Null
+            Set-Content -Path (Join-Path $target 'evil.app') -Value 'evil'
+            $link = Join-Path $script:Dir 'link'
+            if (-not (New-TestJunction -Link $link -Target $target)) { Set-ItResult -Skipped -Because 'junctions cannot be created here'; return }
+            $json = Edit-PlanJson $script:PlanJson { param($p) $p.fingerprint = $script:ZeroFingerprint; $p.files[0].path = (Join-Path $link 'evil.app') }
+            { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $json } | Should -Throw -ExpectedMessage '*reparse point*'
+            Should -Invoke -CommandName Publish-BcContainerApp -ModuleName BcDockyard -Times 0 -Exactly
+        }
+
+        It 'rejects an action whose file is not in the plan, Microsoft apps, bad ids, bad hashes and bad counts' {
+            $cases = @(
+                @{ Edit = { param($p) $p.actions[0].file = ($p.folderPath + '\other.app') }; Message = '*not part of it*' },
+                @{ Edit = { param($p) $p.actions[0].publisher = 'Microsoft' }; Message = '*Microsoft*' },
+                @{ Edit = { param($p) $p.actions[0].appId = 'nope' }; Message = '*invalid app id*' },
+                @{ Edit = { param($p) $p.actions[0].action = 'delete' }; Message = '*unknown action*' },
+                @{ Edit = { param($p) $p.actions[0].name = '' }; Message = '*invalid app name*' },
+                @{ Edit = { param($p) $p.files[0].appId = 'nope' }; Message = '*invalid app id*' },
+                @{ Edit = { param($p) $p.files[0].sha256 = 'abc' }; Message = '*invalid file hash*' },
+                @{ Edit = { param($p) $p.files = @() }; Message = '*invalid file list*' },
+                @{ Edit = { param($p) $p.folderPath = 'relative' }; Message = '*invalid folder path*' },
+                @{ Edit = { param($p) $p.files = @(1..51 | ForEach-Object { $p.files[0] }) }; Message = '*invalid file list*' }
+            )
+            foreach ($case in $cases) {
+                $caseEdit = $case.Edit
+                $json = Edit-PlanJson $script:PlanJson { param($p) $p.fingerprint = $script:ZeroFingerprint; & $caseEdit $p }
+                { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $json } | Should -Throw -ExpectedMessage $case.Message
+            }
+            Should -Invoke -CommandName Publish-BcContainerApp -ModuleName BcDockyard -Times 0 -Exactly
+        }
+
+        It 'rejects files above the size limit at apply, and the preview refuses them too' {
+            InModuleScope BcDockyard { $script:BcDockyardMaxAppBytes = 5 }
+            try {
+                { Invoke-BcDockyardInstall -Name 'bcdev' -PlanJson $script:PlanJson } | Should -Throw -ExpectedMessage '*size limit*'
+                { Get-BcDockyardInstallPlan -Name 'bcdev' -FolderPath $script:Dir } | Should -Throw -ExpectedMessage '*at most 5 bytes*'
+            }
+            finally {
+                InModuleScope BcDockyard { $script:BcDockyardMaxAppBytes = 512MB }
+            }
+            Should -Invoke -CommandName Publish-BcContainerApp -ModuleName BcDockyard -Times 0 -Exactly
+        }
+
+        It 'rejects a total size above the limit in the preview' {
+            InModuleScope BcDockyard { $script:BcDockyardMaxTotalBytes = 10 }
+            try { { Get-BcDockyardInstallPlan -Name 'bcdev' -FolderPath $script:Dir } | Should -Throw -ExpectedMessage '*total*at most 10 bytes*' }
+            finally { InModuleScope BcDockyard { $script:BcDockyardMaxTotalBytes = 2GB } }
+        }
+
+        It 'refuses a folder containing a junction in the preview' {
+            $target = Join-Path $TestDrive ('outside-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $target | Out-Null
+            Set-Content -Path (Join-Path $target 'evil.app') -Value 'evil'
+            if (-not (New-TestJunction -Link (Join-Path $script:Dir 'link') -Target $target)) { Set-ItResult -Skipped -Because 'junctions cannot be created here'; return }
+            { Get-BcDockyardInstallPlan -Name 'bcdev' -FolderPath $script:Dir } | Should -Throw -ExpectedMessage '*reparse point*'
+        }
     }
 }

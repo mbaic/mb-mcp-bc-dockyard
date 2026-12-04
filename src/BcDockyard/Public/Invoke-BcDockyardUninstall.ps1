@@ -17,9 +17,9 @@
     $n = $container.Name
     $plan = ConvertFrom-BcDockyardPlanJson -PlanJson $PlanJson -Operation 'uninstall' -Container $n -Tenant $Tenant
 
+    # Defense in depth: validate the plan's invariants before anything touches the container.
+    Assert-BcDockyardUninstallPlanInvariants -Plan $plan
     $wantedIds = [string[]]@($plan.appIds | ForEach-Object { "$_".ToLowerInvariant() })
-    if ($wantedIds.Count -lt 1 -or $wantedIds.Count -gt 50) { throw 'The plan has an invalid app list.' }
-    foreach ($id in $wantedIds) { if ($id -notmatch $script:BcDockyardGuidPattern) { throw 'The plan contains an invalid app id.' } }
     $unpublish = ConvertTo-BcDockyardBool $plan.unpublish
 
     $all = Get-BcDockyardAppList -Name $n -Tenant $Tenant -Sort DependenciesLast
@@ -27,17 +27,15 @@
     $current = Get-BcDockyardUninstallFingerprint -Apps $all -ScopeId $scope -Container $n -Tenant $Tenant -Unpublish $unpublish -AppId $wantedIds
     if ($current -ne "$($plan.fingerprint)") { throw 'State changed since preview, run the preview again.' }
 
-    # Every step must be one the preview could have produced for an app that is in the verified state.
+    # Every step must refer to an app that is in the verified state.
     $steps = New-Object System.Collections.Generic.List[object]
     foreach ($a in @($plan.actions)) {
-        if (@('uninstall', 'unpublish', 'none') -notcontains "$($a.action)") { throw "The plan contains an unknown action '$($a.action)'." }
         $match = $null
         foreach ($c in $all) {
             if ("$($c.AppId)".ToLowerInvariant() -eq "$($a.appId)".ToLowerInvariant() -and "$($c.Version)" -eq "$($a.version)" -and
                 "$($c.Name)" -eq "$($a.name)" -and "$($c.Publisher)" -eq "$($a.publisher)") { $match = $c; break }
         }
         if (-not $match) { throw "The plan refers to '$($a.name)' $($a.version), which is not in the container." }
-        if ("$($a.publisher)" -eq 'Microsoft') { throw "The plan refers to a Microsoft app ('$($a.name)')." }
         $steps.Add($a)
     }
 

@@ -213,4 +213,37 @@ Describe 'Invoke-BcDockyardUninstall' {
         { Invoke-BcDockyardUninstall -Name 'bcdev' -PlanJson $other } | Should -Throw -ExpectedMessage '*not in the container*'
         Should -Invoke -CommandName UnInstall-BcContainerApp -ModuleName BcDockyard -Times 0 -Exactly
     }
+
+    # Defense in depth: rejected by the invariant checks BEFORE the fingerprint, so each plan also carries a wrong
+    # fingerprint and must not produce "state changed".
+    Context 'plan invariants' {
+        It 'rejects Microsoft apps, bad ids, unselected apps, unknown actions and bad counts' {
+            $cases = @(
+                @{ Edit = { param($p) $p.actions[0].publisher = 'Microsoft' }; Message = '*Microsoft*' },
+                @{ Edit = { param($p) $p.actions[0].appId = 'nope' }; Message = '*invalid app id*' },
+                @{ Edit = { param($p) $p.actions[0].appId = 'eeeeeeee-0000-0000-0000-00000000000e' }; Message = '*not selected*' },
+                @{ Edit = { param($p) $p.actions[0].action = 'delete' }; Message = '*unknown action*' },
+                @{ Edit = { param($p) $p.actions[0].name = '' }; Message = '*invalid app name*' },
+                @{ Edit = { param($p) $p.actions[0].version = ('9' * 300) }; Message = '*invalid app version*' },
+                @{ Edit = { param($p) $p.appIds = @('nope') }; Message = '*invalid app id*' },
+                @{ Edit = { param($p) $p.appIds = @() }; Message = '*invalid app list*' },
+                @{ Edit = { param($p) $p.actions = @() }; Message = '*invalid action list*' },
+                @{ Edit = { param($p) $p.actions = @(1..101 | ForEach-Object { $p.actions[0] }) }; Message = '*invalid action list*' },
+                @{ Edit = { param($p) $p.unpublish = $false }; Message = '*unpublishing was not requested*' }
+            )
+            foreach ($case in $cases) {
+                $caseEdit = $case.Edit
+                $json = Edit-PlanJson $script:PlanJson { param($p) $p.fingerprint = $script:ZeroFingerprint; & $caseEdit $p }
+                { Invoke-BcDockyardUninstall -Name 'bcdev' -PlanJson $json } | Should -Throw -ExpectedMessage $case.Message
+            }
+            Should -Invoke -CommandName UnInstall-BcContainerApp -ModuleName BcDockyard -Times 0 -Exactly
+            Should -Invoke -CommandName UnPublish-BcContainerApp -ModuleName BcDockyard -Times 0 -Exactly
+        }
+
+        It 'rejects a plan without a fingerprint and an envelope mismatch before reading container state' {
+            $noFp = Edit-PlanJson $script:PlanJson { param($p) $p.fingerprint = '' }
+            { Invoke-BcDockyardUninstall -Name 'bcdev' -PlanJson $noFp } | Should -Throw -ExpectedMessage '*no fingerprint*'
+            Should -Invoke -CommandName Get-BcContainerAppInfo -ModuleName BcDockyard -Times 1 -Exactly   # only the one made while building the plan in BeforeEach
+        }
+    }
 }

@@ -2,6 +2,9 @@
 
 $script:BcDockyardGuidPattern = '^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
 $script:BcDockyardMaxApps = 50
+# Size limits per plan: a single .app and all files together (BC apps are normally far smaller).
+$script:BcDockyardMaxAppBytes = 512MB
+$script:BcDockyardMaxTotalBytes = 2GB
 
 function Get-BcDockyardAppList {
     <#
@@ -116,17 +119,39 @@ function Test-BcDockyardFolderPath {
         return (& $fail "Folder not found: $full")
     }
 
-    # .alpackages holds downloaded symbols and dependencies, never something to publish.
+    # Manual walk instead of Get-ChildItem -Recurse: links (junctions, symbolic links) are never followed and are
+    # refused, and .alpackages (downloaded symbols and dependencies, never something to publish) is not entered.
     $found = New-Object System.Collections.Generic.List[string]
-    foreach ($f in (Get-ChildItem -LiteralPath $full -Filter '*.app' -File -Recurse)) {
-        # -Filter '*.app' also matches longer extensions (8.3 quirk), so the extension is checked again.
-        if ($f.Extension -ieq '.app' -and $f.FullName -notmatch '[\\/]\.alpackages[\\/]') { $found.Add($f.FullName) }
+    $reparse = [System.IO.FileAttributes]::ReparsePoint
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    $pending.Push($full)
+    while ($pending.Count -gt 0) {
+        $dir = $pending.Pop()
+        foreach ($item in (Get-ChildItem -LiteralPath $dir -Force)) {
+            if ($item.Attributes -band $reparse) {
+                return (& $fail "'$($item.FullName)' is a link (reparse point); links are not allowed in an app folder.")
+            }
+            if ($item.PSIsContainer) {
+                if ($item.Name -ne '.alpackages') { $pending.Push($item.FullName) }
+            }
+            elseif ($item.Extension -ieq '.app') { $found.Add($item.FullName) }
+        }
     }
     $files = [string[]]$found.ToArray()
     [System.Array]::Sort($files, [System.StringComparer]::OrdinalIgnoreCase)
 
     if ($files.Count -eq 0) { return (& $fail 'No .app files found (.alpackages folders are ignored).') }
     if ($files.Count -gt $script:BcDockyardMaxApps) { return (& $fail "Found $($files.Count) .app files; at most $($script:BcDockyardMaxApps) are allowed per plan.") }
+
+    $total = 0L
+    foreach ($file in $files) {
+        $violation = Get-BcDockyardReparseViolation -Path $file -Root $full
+        if ($violation) { return (& $fail $violation) }
+        $length = (Get-Item -LiteralPath $file -Force).Length
+        if ($length -gt $script:BcDockyardMaxAppBytes) { return (& $fail "File '$file' is $length bytes; at most $($script:BcDockyardMaxAppBytes) bytes are allowed per .app file.") }
+        $total += $length
+    }
+    if ($total -gt $script:BcDockyardMaxTotalBytes) { return (& $fail "The .app files total $total bytes; at most $($script:BcDockyardMaxTotalBytes) bytes are allowed per plan.") }
     [pscustomobject]@{ Valid = $true; Message = ''; Path = $full; Files = $files }
 }
 
@@ -274,4 +299,113 @@ function Get-BcDockyardInstallFingerprint {
         if ($AppId -contains "$($a.AppId)".ToLowerInvariant()) { $lines.Add('app=' + (Get-BcDockyardAppStateLine -App $a)) }
     }
     Get-BcDockyardStateFingerprint -Line $lines.ToArray()
+}
+
+function Get-BcDockyardReparseViolation {
+    # $null, or a message when the file or any folder between the root and the file is a reparse point
+    # (junction or symbolic link), which could point outside the previewed folder.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][string] $Root
+    )
+
+    $rootTrim = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $reparse = [System.IO.FileAttributes]::ReparsePoint
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    if ((Get-Item -LiteralPath $Path -Force).Attributes -band $reparse) {
+        return "'$Path' is a link (reparse point); links are not allowed in an app folder."
+    }
+    $dir = Split-Path -Path $Path -Parent
+    while ($dir -and $dir.Length -gt $rootTrim.Length) {
+        if ((Get-Item -LiteralPath $dir -Force).Attributes -band $reparse) {
+            return "'$dir' is a link (reparse point); links are not allowed in an app folder."
+        }
+        $dir = Split-Path -Path $dir -Parent
+    }
+    $null
+}
+
+function Assert-BcDockyardPlanFilePath {
+    # Defense in depth for apply: the path must be an absolute, canonical .app path inside the previewed folder,
+    # without traversal, .alpackages or reparse-point escape, and within the size limit.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][string] $Root
+    )
+
+    if ($Root -notmatch '^[A-Za-z]:\\') { throw "The plan has an invalid folder path '$Root'." }
+    if ($Path -notmatch '^[A-Za-z]:\\' -or $Path -notmatch '\.app$') { throw "The plan contains an invalid file path '$Path'." }
+    $full = [System.IO.Path]::GetFullPath($Path)
+    if ($full -ne $Path) { throw "The plan contains a non-canonical file path '$Path' (traversal is not allowed)." }
+    $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+    if (-not $full.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "The plan contains a file outside the previewed folder: $Path"
+    }
+    if ($full -match '[\\/]\.alpackages[\\/]') { throw "The plan contains a file from an .alpackages folder: $Path" }
+    $violation = Get-BcDockyardReparseViolation -Path $full -Root $Root
+    if ($violation) { throw "The plan contains an unsafe file path. $violation" }
+    if (Test-Path -LiteralPath $full -PathType Leaf) {
+        if ((Get-Item -LiteralPath $full -Force).Length -gt $script:BcDockyardMaxAppBytes) { throw "File '$Path' exceeds the size limit." }
+    }
+}
+
+function Assert-BcDockyardUninstallPlanInvariants {
+    # Defense in depth, before the fingerprint check: the plan must be something the preview could have produced.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Plan)
+
+    $appIds = [string[]]@($Plan.appIds | ForEach-Object { "$_".ToLowerInvariant() })
+    if ($appIds.Count -lt 1 -or $appIds.Count -gt $script:BcDockyardMaxApps) { throw 'The plan has an invalid app list.' }
+    foreach ($id in $appIds) { if ($id -notmatch $script:BcDockyardGuidPattern) { throw 'The plan contains an invalid app id.' } }
+
+    $actions = @($Plan.actions)
+    if ($actions.Count -lt 1 -or $actions.Count -gt (2 * $script:BcDockyardMaxApps)) { throw 'The plan has an invalid action list.' }
+    $unpublish = ConvertTo-BcDockyardBool $Plan.unpublish
+    foreach ($a in $actions) {
+        if (@('uninstall', 'unpublish', 'none') -notcontains "$($a.action)") { throw "The plan contains an unknown action '$($a.action)'." }
+        if ("$($a.action)" -eq 'unpublish' -and -not $unpublish) { throw 'The plan contains an unpublish step although unpublishing was not requested.' }
+        $id = "$($a.appId)".ToLowerInvariant()
+        if ($id -notmatch $script:BcDockyardGuidPattern) { throw 'The plan contains an invalid app id.' }
+        if ($appIds -notcontains $id) { throw "The plan acts on an app that was not selected: $id" }
+        foreach ($field in 'name', 'publisher', 'version') {
+            $value = "$($a.$field)"
+            if (-not $value -or $value.Length -gt 256) { throw "The plan contains an invalid app $field." }
+        }
+        if ("$($a.publisher)" -eq 'Microsoft') { throw "The plan refers to a Microsoft app ('$($a.name)'); Microsoft apps are never uninstalled or unpublished." }
+    }
+}
+
+function Assert-BcDockyardInstallPlanInvariants {
+    # Defense in depth, before the fingerprint check. Returns nothing; throws on the first violation.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Plan)
+
+    $folder = "$($Plan.folderPath)"
+    if ($folder -notmatch '^[A-Za-z]:\\') { throw "The plan has an invalid folder path '$folder'." }
+
+    $files = @($Plan.files)
+    if ($files.Count -lt 1 -or $files.Count -gt $script:BcDockyardMaxApps) { throw 'The plan has an invalid file list.' }
+    $paths = New-Object System.Collections.Generic.List[string]
+    foreach ($f in $files) {
+        Assert-BcDockyardPlanFilePath -Path "$($f.path)" -Root $folder
+        if ("$($f.appId)" -notmatch $script:BcDockyardGuidPattern) { throw 'The plan contains an invalid app id.' }
+        if ("$($f.sha256)" -notmatch '^[0-9a-f]{64}$') { throw 'The plan contains an invalid file hash.' }
+        $paths.Add("$($f.path)".ToLowerInvariant())
+    }
+
+    $actions = @($Plan.actions)
+    if ($actions.Count -gt $script:BcDockyardMaxApps) { throw 'The plan has an invalid action list.' }
+    foreach ($a in $actions) {
+        if (@('install', 'upgrade') -notcontains "$($a.action)") { throw "The plan contains an unknown action '$($a.action)'." }
+        if ("$($a.appId)" -notmatch $script:BcDockyardGuidPattern) { throw 'The plan contains an invalid app id.' }
+        Assert-BcDockyardPlanFilePath -Path "$($a.file)" -Root $folder
+        if ($paths -notcontains "$($a.file)".ToLowerInvariant()) { throw "The plan refers to a file that is not part of it: $($a.file)" }
+        foreach ($field in 'name', 'publisher', 'version') {
+            $value = "$($a.$field)"
+            if (-not $value -or $value.Length -gt 256) { throw "The plan contains an invalid app $field." }
+        }
+        if ("$($a.publisher)" -eq 'Microsoft') { throw "The plan refers to a Microsoft app ('$($a.name)'); Microsoft apps are never installed or upgraded with this server." }
+    }
 }

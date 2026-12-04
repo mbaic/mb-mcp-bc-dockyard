@@ -19,26 +19,22 @@
     $plan = ConvertFrom-BcDockyardPlanJson -PlanJson $PlanJson -Operation 'install' -Container $n -Tenant $Tenant
     $unpublishOld = ConvertTo-BcDockyardBool $plan.unpublishOld
 
+    # Defense in depth: validate the plan's invariants (paths inside the previewed folder, limits, ...) first.
+    Assert-BcDockyardInstallPlanInvariants -Plan $plan
+
     $planFiles = New-Object System.Collections.Generic.List[object]
+    $totalBytes = 0L
     foreach ($f in @($plan.files)) {
-        if ("$($f.path)" -notmatch '^[A-Za-z]:\\' -or "$($f.path)" -notmatch '\.app$') { throw "The plan contains an invalid file path '$($f.path)'." }
-        if ("$($f.appId)" -notmatch $script:BcDockyardGuidPattern) { throw 'The plan contains an invalid app id.' }
         if (-not (Test-Path -LiteralPath "$($f.path)" -PathType Leaf)) { throw "State changed since preview, run the preview again. File no longer exists: $($f.path)" }
+        $totalBytes += (Get-Item -LiteralPath "$($f.path)" -Force).Length
         $planFiles.Add([pscustomobject][ordered]@{ path = "$($f.path)"; sha256 = (Get-BcDockyardFileHash -Path "$($f.path)"); appId = "$($f.appId)".ToLowerInvariant() })
     }
-    if ($planFiles.Count -lt 1 -or $planFiles.Count -gt 50) { throw 'The plan has an invalid file list.' }
+    if ($totalBytes -gt $script:BcDockyardMaxTotalBytes) { throw 'The plan files exceed the total size limit.' }
 
     $appIds = @($planFiles | ForEach-Object { $_.appId } | Select-Object -Unique)
     $current = Get-BcDockyardAppList -Name $n -Tenant $Tenant
     $fingerprint = Get-BcDockyardInstallFingerprint -Apps $current -Files $planFiles.ToArray() -AppId $appIds -Container $n -Tenant $Tenant -UnpublishOld $unpublishOld
     if ($fingerprint -ne "$($plan.fingerprint)") { throw 'State changed since preview, run the preview again.' }
-
-    # Every action must refer to a file that is part of the verified plan (same path and hash).
-    foreach ($a in @($plan.actions)) {
-        if (@('install', 'upgrade') -notcontains "$($a.action)") { throw "The plan contains an unknown action '$($a.action)'." }
-        $known = $planFiles | Where-Object { $_.path -eq "$($a.file)" -and $_.sha256 -eq "$($a.sha256)" }
-        if (-not $known) { throw "The plan refers to a file that is not part of it: $($a.file)" }
-    }
 
     $perApp = New-Object System.Collections.Generic.List[object]
     $failed = $false

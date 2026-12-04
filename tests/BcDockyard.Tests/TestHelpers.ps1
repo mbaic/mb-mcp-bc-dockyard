@@ -141,3 +141,23 @@ function Get-BcDockyardStubName {
     $defs = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
     , @($defs | ForEach-Object { $_.Name -replace '^global:', '' })
 }
+
+function Edit-PlanJson {
+    # Round-trips plan JSON through objects so a test can tamper with single fields.
+    param(
+        [Parameter(Mandatory)][string] $Json,
+        [Parameter(Mandatory)][scriptblock] $Edit
+    )
+    $o = $Json | ConvertFrom-Json
+    & $Edit $o
+    ConvertTo-Json -InputObject $o -Depth 8
+}
+
+$script:ZeroFingerprint = ('0' * 64)
+
+function New-TestJunction {
+    # Creates a directory junction; returns $false when that is not possible on this machine.
+    param([string] $Link, [string] $Target)
+    $null = cmd.exe /c "mklink /J `"$Link`" `"$Target`"" 2>&1
+    Test-Path -LiteralPath $Link
+}
