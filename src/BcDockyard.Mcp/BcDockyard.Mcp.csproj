@@ -22,6 +22,9 @@
     <PackageProjectUrl>https://github.com/mbaic/mb-mcp-bc-dockyard</PackageProjectUrl>
     <RepositoryUrl>https://github.com/mbaic/mb-mcp-bc-dockyard</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+    <!-- NU5111: NuGet warns that .ps1 files under tools\ are not install scripts. Intended: ps\ is our module folder,
+         and dotnet tool packages never run NuGet install scripts. -->
+    <NoWarn>$(NoWarn);NU5111</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
