@@ -1,0 +1,37 @@
+name: Set up PowerShell 7.6
+description: Installs the latest stable PowerShell 7.6.x (LTS) on a Windows runner and fails if the resulting pwsh is older than 7.6.
+inputs:
+  token:
+    description: GitHub token used to look up the latest 7.6.x release (avoids anonymous rate limits).
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install PowerShell 7.6.x
+      shell: powershell
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'bc-dockyard-ci' }
+        $releases = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/PowerShell/PowerShell/releases?per_page=100'
+        $release = $releases |
+          Where-Object { -not $_.prerelease -and -not $_.draft -and $_.tag_name -match '^v7\.6\.\d+$' } |
+          Sort-Object { [version]($_.tag_name.TrimStart('v')) } -Descending |
+          Select-Object -First 1
+        if (-not $release) { throw 'No stable PowerShell 7.6.x release found.' }
+        $asset = $release.assets | Where-Object { $_.name -like '*-win-x64.msi' } | Select-Object -First 1
+        if (-not $asset) { throw "No win-x64 MSI in release $($release.tag_name)." }
+        $msi = Join-Path $env:RUNNER_TEMP $asset.name
+        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $msi
+        $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'ADD_PATH=1' -Wait -PassThru
+        if ($p.ExitCode -notin 0, 3010) { throw "msiexec failed with exit code $($p.ExitCode)." }
+        Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\PowerShell\7'
+        Write-Host "Installed PowerShell $($release.tag_name)"
+    - name: Verify PowerShell >= 7.6
+      shell: pwsh
+      run: |
+        $v = $PSVersionTable.PSVersion
+        Write-Host "pwsh version: $v"
+        if ($v -lt [version]'7.6.0') { throw "PowerShell $v is older than 7.6." }
+        if ($PSVersionTable.PSVersion.PreReleaseLabel) { throw "PowerShell $v is a preview build." }
