@@ -8,7 +8,14 @@ $pin = (Import-PowerShellDataFile (Join-Path $PSScriptRoot '..\pins.psd1')).Gitl
 
 $zip = Join-Path $env:RUNNER_TEMP $pin.Asset
 $url = "https://github.com/gitleaks/gitleaks/releases/download/v$($pin.Version)/$($pin.Asset)"
-Invoke-WebRequest -Uri $url -OutFile $zip
+for ($attempt = 1; $attempt -le 4; $attempt++) {
+    try { Invoke-WebRequest -Uri $url -OutFile $zip; break }
+    catch {
+        if ($attempt -eq 4) { throw }
+        Write-Host "Download failed (attempt $attempt): $($_.Exception.Message). Retrying."
+        Start-Sleep -Seconds (5 * $attempt)
+    }
+}
 
 $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $pin.Sha256.ToLowerInvariant()) {

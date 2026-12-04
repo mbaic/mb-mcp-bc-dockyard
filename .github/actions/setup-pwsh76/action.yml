@@ -13,6 +13,16 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
       run: |
         $ErrorActionPreference = 'Stop'
+        function Save-WithRetry([string] $Uri, [string] $OutFile) {
+          for ($attempt = 1; $attempt -le 4; $attempt++) {
+            try { Invoke-WebRequest -Uri $Uri -OutFile $OutFile; return }
+            catch {
+              if ($attempt -eq 4) { throw }
+              Write-Host "Download failed (attempt $attempt): $($_.Exception.Message). Retrying."
+              Start-Sleep -Seconds (5 * $attempt)
+            }
+          }
+        }
         $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'bc-dockyard-ci' }
         $releases = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/PowerShell/PowerShell/releases?per_page=100'
         $release = $releases |
@@ -26,10 +36,10 @@ runs:
         if (-not $hashAsset) { throw "No hashes.sha256 in release $($release.tag_name)." }
 
         $msi = Join-Path $env:RUNNER_TEMP $asset.name
-        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $msi
+        Save-WithRetry $asset.browser_download_url $msi
         # The release's hashes.sha256 is UTF-16 LE with a BOM: decode from raw bytes.
         $hashFile = Join-Path $env:RUNNER_TEMP 'hashes.sha256'
-        Invoke-WebRequest -Uri $hashAsset.browser_download_url -OutFile $hashFile
+        Save-WithRetry $hashAsset.browser_download_url $hashFile
         $bytes = [System.IO.File]::ReadAllBytes($hashFile)
         if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
           $hashText = [System.Text.Encoding]::Unicode.GetString($bytes, 2, $bytes.Length - 2)
