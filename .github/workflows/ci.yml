@@ -124,7 +124,7 @@ jobs:
             11.0.x
             10.0.x
       - run: dotnet --info
-      - run: dotnet restore
+      - run: dotnet restore --locked-mode
       - run: dotnet build -c Release --no-restore
       - run: dotnet test -c Release -f ${{ matrix.tfm }} --no-build
       - name: Publish and verify ps folder
