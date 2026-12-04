@@ -27,8 +27,22 @@ runs:
 
         $msi = Join-Path $env:RUNNER_TEMP $asset.name
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $msi
-        $hashText = (Invoke-WebRequest -Uri $hashAsset.browser_download_url -UseBasicParsing).Content
-        if ($hashText -is [byte[]]) { $hashText = [System.Text.Encoding]::UTF8.GetString($hashText) }
+        # The release's hashes.sha256 is UTF-16 LE with a BOM: decode from raw bytes.
+        $hashFile = Join-Path $env:RUNNER_TEMP 'hashes.sha256'
+        Invoke-WebRequest -Uri $hashAsset.browser_download_url -OutFile $hashFile
+        $bytes = [System.IO.File]::ReadAllBytes($hashFile)
+        if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
+          $hashText = [System.Text.Encoding]::Unicode.GetString($bytes, 2, $bytes.Length - 2)
+        }
+        elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) {
+          $hashText = [System.Text.Encoding]::BigEndianUnicode.GetString($bytes, 2, $bytes.Length - 2)
+        }
+        elseif ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+          $hashText = [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
+        }
+        else {
+          $hashText = [System.Text.Encoding]::UTF8.GetString($bytes)
+        }
         # Accept 'HASH  name', 'HASH *name', 'name HASH' and 'SHA256 (name) = HASH' layouts: the line that
         # names the installer and carries exactly one 64-hex-digit token.
         $expected = $null
