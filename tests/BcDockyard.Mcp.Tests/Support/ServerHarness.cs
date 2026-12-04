@@ -42,7 +42,7 @@ public sealed class ServerHarness : IAsyncDisposable
         return variables;
     }
 
-    public static async Task<ServerHarness> StartAsync(string scenario, Action<Dictionary<string, string?>>? configure = null)
+    public static async Task<ServerHarness> StartAsync(string scenario, Action<Dictionary<string, string?>>? configure = null, McpClientOptions? clientOptions = null)
     {
         var stderr = new List<string>();
         var transport = new StdioClientTransport(new StdioClientTransportOptions
@@ -60,7 +60,7 @@ public sealed class ServerHarness : IAsyncDisposable
             },
         });
 
-        var client = await McpClient.CreateAsync(transport);
+        var client = await McpClient.CreateAsync(transport, clientOptions);
         return new ServerHarness(client, stderr);
     }
 

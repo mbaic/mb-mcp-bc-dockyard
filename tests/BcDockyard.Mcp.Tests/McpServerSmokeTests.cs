@@ -65,12 +65,25 @@ public class McpServerSmokeTests
             Assert.False(a.OpenWorldHint); // OpenWorld = false everywhere (plan section 5)
         }
 
-        // Phase 3 ships list_containers only (phase 4 adds the other read-only tools).
-        var list = Assert.Single(tools, t => t.Name == "list_containers").ProtocolTool.Annotations!;
-        Assert.True(list.ReadOnlyHint);
-        Assert.False(list.DestructiveHint);
-        Assert.False(list.IdempotentHint); // each call creates a new snapshot
-        Assert.Contains("selectionId", tools.Single(t => t.Name == "list_containers").Description);
+        // Phase 4: list_containers plus the five read-only container tools; each annotation checked explicitly.
+        var expected = new Dictionary<string, (bool Idempotent, string Rule)>
+        {
+            ["list_containers"] = (false, "selectionId"), // each call creates a new snapshot
+            ["get_container_status"] = (true, "never choose for the user"),
+            ["get_container_logs"] = (true, "never choose for the user"),
+            ["get_event_log_errors"] = (true, "never choose for the user"),
+            ["get_api_access_info"] = (true, "never choose for the user"),
+            ["list_apps"] = (true, "never choose for the user"),
+        };
+        Assert.Equal(expected.Keys.OrderBy(k => k), tools.Select(t => t.Name).OrderBy(k => k));
+        foreach (var tool in tools)
+        {
+            var a = tool.ProtocolTool.Annotations!;
+            Assert.True(a.ReadOnlyHint);
+            Assert.False(a.DestructiveHint);
+            Assert.Equal(expected[tool.Name].Idempotent, a.IdempotentHint);
+            Assert.Contains(expected[tool.Name].Rule, tool.Description);
+        }
     }
 
     [PwshFact]

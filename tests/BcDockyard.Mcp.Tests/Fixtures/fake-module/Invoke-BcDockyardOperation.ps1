@@ -22,8 +22,20 @@ function New-Container {
     [pscustomobject]@{ name = $Name; state = 'running'; status = 'Up 2 hours'; bcVersion = '27.1'; country = 'w1'; platform = '27.0'; image = $Image }
 }
 
+# Per-container operations: 'list' succeeds for every container, 'mixed' fails for bc-b, 'allfail' fails for all.
+if ($request.operation -ne 'list_containers' -and @('list', 'mixed', 'allfail') -contains $scenario) {
+    $name = [string]$request.parameters.Name
+    if ($scenario -eq 'allfail' -or ($scenario -eq 'mixed' -and $name -eq 'bc-b')) {
+        Write-Result ([ordered]@{ ok = $false; error = [ordered]@{ message = "Operation failed for $name."; type = 'InvalidOperationException'; hint = 'Check the container.' } })
+    }
+    else {
+        Write-Result ([ordered]@{ ok = $true; data = [ordered]@{ operation = [string]$request.operation; name = $name; parameters = $request.parameters }; warnings = @() })
+    }
+    exit 0
+}
+
 switch ($scenario) {
-    'list' { Write-Result ([ordered]@{ ok = $true; data = @((New-Container 'bc-b'), (New-Container 'bc-a')); warnings = @() }) }
+    { @('list', 'mixed', 'allfail') -contains $_ } { Write-Result ([ordered]@{ ok = $true; data = @((New-Container 'bc-b'), (New-Container 'bc-a')); warnings = @() }) }
     'empty' { Write-Result ([ordered]@{ ok = $true; data = @(); warnings = @() }) }
     'echo' { Write-Result ([ordered]@{ ok = $true; data = $request; warnings = @('fake warning') }) }
     'noise' {

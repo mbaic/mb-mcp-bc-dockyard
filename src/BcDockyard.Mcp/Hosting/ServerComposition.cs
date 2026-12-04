@@ -57,6 +57,7 @@ public static class ServerComposition
         services.AddSingleton<PlanStore>();
         services.AddSingleton<ContainerLocks>();
         services.AddSingleton<ContainerSelectionService>();
+        services.AddSingleton<ToolContext>();
         services.AddSingleton(sp => new RateLimiter(options.RateLimitPerMinute, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton(sp => new AuditLog(options.AuditPath, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>().CreateLogger("BcDockyard.Audit")));
         services.AddSingleton<IProcessLauncher, SystemProcessLauncher>();
