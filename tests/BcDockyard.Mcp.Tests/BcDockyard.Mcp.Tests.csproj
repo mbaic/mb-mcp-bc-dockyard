@@ -16,6 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Fake runner and dummy module manifest used instead of the real PowerShell module. -->
+    <Content Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\BcDockyard.Mcp\BcDockyard.Mcp.csproj" />
   </ItemGroup>
 

@@ -40,6 +40,25 @@ Everything that comes back from a container (logs, event messages, app names, fi
 | Tampered build tooling | SHA-pinned actions, pinned and hash-verified downloads, least-privilege workflow permissions (13.7) | 0.5 |
 | Leaked credentials in history | gitleaks full-history scan on every push/PR; GitHub secret scanning when available (13.7) | 0.5 |
 
+## Controls in place now (Phase 3, server core)
+
+| Control | Where | Tests |
+|---|---|---|
+| No stdout writes except the SDK; logs to stderr only | `ServerComposition`, source rule | `SourceRulesTests`, stdio smoke test reads every stdout line as JSON-RPC |
+| Error contract: every failure is `isError` with message and hint, no stack traces | `ToolResults`, `ToolCallFilter` | smoke tests (failure, crash, bad JSON, timeout, unknown tool) |
+| Allowlist and `ArgumentList` only, request on stdin, result in a per-user temp file | `PowerShellProcessExecutor` | `PowerShellProcessExecutorTests`, `SourceRulesTests` |
+| Process tree killed on timeout, cancel and shutdown; bounded log tail (200 lines of 500 chars) | executor, `JobManager` | executor and job tests |
+| Redaction of results, errors, hints, log lines (linear-time regexes) | `Redactor` | `RedactorTests`, smoke test |
+| Size caps (64 KB text, 1 MB result) with `truncated` | `ToolResults` | `ToolResultsTests`, smoke test |
+| Untrusted-content marker on container data | `ToolResults.WithMetadata` | smoke test with an injection fixture |
+| Mandatory container selection (`selectionId`, `userChoice` guard, elicitation) | `SelectionStore`, `InputValidator`, `ContainerSelectionService` | validator, store and service tests |
+| Single-use, 10-minute plans; per-container locks, all-or-nothing | `PlanStore`, `ContainerLocks` | store and lock tests |
+| Audit log of state changes (fails closed), 30-day retention | `AuditLog`, `JobManager` | `AuditLogTests`, `JobManagerTests` |
+| Rate limit 30 calls per minute | `RateLimiter`, `ToolCallFilter` | limiter test, smoke test |
+| Temp folder restricted to the current user, stale files removed | `TempFiles` | `TempFilesTests` (ACL asserted on Windows) |
+
+Not yet covered (later phases): path validation of `folderPath` beyond the PowerShell side (phase 6), the other 13 tools.
+
 ## Controls in place now (Phase 0.5)
 
 - All GitHub Actions are pinned to full commit SHAs (version in a comment); Dependabot keeps them current.

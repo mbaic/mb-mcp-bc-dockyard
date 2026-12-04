@@ -1,0 +1,167 @@
+using System.Text.Json;
+using BcDockyard.Mcp.Security;
+using BcDockyard.Mcp.Tests.Support;
+
+namespace BcDockyard.Mcp.Tests;
+
+public class AuditLogTests
+{
+    [Fact]
+    public void Entries_are_written_as_json_lines_into_a_daily_file_and_are_redacted()
+    {
+        var dir = TestPaths.NewTempDirectory();
+        var clock = new ManualTimeProvider();
+        var audit = new AuditLog(dir, clock, user: "DOMAIN\\alice");
+
+        audit.Write(new AuditEntry("stop_container", new[] { "bcdev", "bctest" }, "started", "job1", null, "UserChoice", "password=hunter2"));
+        audit.Write(new AuditEntry("stop_container", new[] { "bcdev" }, "succeeded", "job1"));
+
+        var file = Path.Combine(dir, "audit-20261204.jsonl");
+        var lines = File.ReadAllLines(file);
+        Assert.Equal(2, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        Assert.Equal("stop_container", first.RootElement.GetProperty("tool").GetString());
+        Assert.Equal("DOMAIN\\alice", first.RootElement.GetProperty("user").GetString());
+        Assert.Equal("job1", first.RootElement.GetProperty("jobId").GetString());
+        Assert.Equal("UserChoice", first.RootElement.GetProperty("selectionMethod").GetString());
+        Assert.Equal(2, first.RootElement.GetProperty("containers").GetArrayLength());
+        Assert.StartsWith("2026-12-04T12:00:00", first.RootElement.GetProperty("timestampUtc").GetString());
+        Assert.DoesNotContain("hunter2", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void A_new_day_starts_a_new_file()
+    {
+        var dir = TestPaths.NewTempDirectory();
+        var clock = new ManualTimeProvider();
+        var audit = new AuditLog(dir, clock);
+
+        audit.Write(new AuditEntry("t", new[] { "a" }, "started"));
+        clock.Advance(TimeSpan.FromDays(1));
+        audit.Write(new AuditEntry("t", new[] { "a" }, "started"));
+
+        Assert.True(File.Exists(Path.Combine(dir, "audit-20261204.jsonl")));
+        Assert.True(File.Exists(Path.Combine(dir, "audit-20261205.jsonl")));
+    }
+
+    [Fact]
+    public void Files_older_than_30_days_are_deleted()
+    {
+        var dir = TestPaths.NewTempDirectory();
+        File.WriteAllText(Path.Combine(dir, "audit-20261001.jsonl"), "old\n");
+        File.WriteAllText(Path.Combine(dir, "audit-20261110.jsonl"), "recent\n");
+        File.WriteAllText(Path.Combine(dir, "other.txt"), "keep\n");
+        var audit = new AuditLog(dir, new ManualTimeProvider());
+
+        audit.Cleanup();
+
+        Assert.False(File.Exists(Path.Combine(dir, "audit-20261001.jsonl")));
+        Assert.True(File.Exists(Path.Combine(dir, "audit-20261110.jsonl")));
+        Assert.True(File.Exists(Path.Combine(dir, "other.txt")));
+    }
+
+    [Fact]
+    public void An_unwritable_audit_folder_raises_AuditException()
+    {
+        var blocker = Path.Combine(TestPaths.NewTempDirectory(), "file");
+        File.WriteAllText(blocker, "x");
+        var audit = new AuditLog(Path.Combine(blocker, "audit"), new ManualTimeProvider()); // a folder below a file
+
+        Assert.Throws<AuditException>(() => audit.Write(new AuditEntry("t", new[] { "a" }, "started")));
+    }
+}
+
+public class RateLimiterTests
+{
+    [Fact]
+    public void Calls_over_the_limit_are_rejected_until_the_window_moves()
+    {
+        var clock = new ManualTimeProvider();
+        var limiter = new RateLimiter(3, clock);
+
+        Assert.True(limiter.TryAcquire(out _));
+        Assert.True(limiter.TryAcquire(out _));
+        Assert.True(limiter.TryAcquire(out _));
+        Assert.False(limiter.TryAcquire(out var retry));
+        Assert.InRange(retry, 1, 60);
+
+        clock.Advance(TimeSpan.FromSeconds(61));
+        Assert.True(limiter.TryAcquire(out _));
+    }
+
+    [Fact]
+    public void Rejected_calls_do_not_extend_the_window()
+    {
+        var clock = new ManualTimeProvider();
+        var limiter = new RateLimiter(1, clock);
+        limiter.TryAcquire(out _);
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.False(limiter.TryAcquire(out _));
+        clock.Advance(TimeSpan.FromSeconds(31));
+
+        Assert.True(limiter.TryAcquire(out _));
+    }
+}
+
+public class TempFilesTests
+{
+    [Fact]
+    public void Directory_is_created_and_restricted_to_the_current_user()
+    {
+        var root = TestPaths.NewTempDirectory();
+
+        var path = TempFiles.EnsureDirectory(root);
+
+        Assert.True(Directory.Exists(path));
+        if (OperatingSystem.IsWindows())
+        {
+            var rules = new DirectoryInfo(path).GetAccessControl().GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier));
+            var me = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            foreach (System.Security.AccessControl.FileSystemAccessRule rule in rules)
+            {
+                Assert.Equal(me, rule.IdentityReference);
+            }
+
+            Assert.False(new DirectoryInfo(path).GetAccessControl().AreAccessRulesProtected is false);
+        }
+        else
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(path));
+        }
+
+        Assert.Equal(path, TempFiles.EnsureDirectory(root)); // idempotent
+    }
+
+    [Fact]
+    public void Result_paths_are_unique()
+    {
+        var dir = TestPaths.NewTempDirectory();
+
+        Assert.NotEqual(TempFiles.NewResultPath(dir), TempFiles.NewResultPath(dir));
+        Assert.StartsWith("bcdockyard-", Path.GetFileName(TempFiles.NewResultPath(dir)));
+    }
+
+    [Fact]
+    public void Stale_files_are_removed_and_fresh_ones_stay()
+    {
+        var dir = TestPaths.NewTempDirectory();
+        var stale = TempFiles.NewResultPath(dir);
+        var fresh = TempFiles.NewResultPath(dir);
+        var foreign = Path.Combine(dir, "unrelated.json");
+        foreach (var file in new[] { stale, fresh, foreign })
+        {
+            File.WriteAllText(file, "{}");
+        }
+
+        File.SetLastWriteTimeUtc(stale, DateTime.UtcNow - TimeSpan.FromHours(2));
+        File.SetLastWriteTimeUtc(foreign, DateTime.UtcNow - TimeSpan.FromHours(2));
+
+        var deleted = TempFiles.CleanStale(dir);
+
+        Assert.Equal(1, deleted);
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(fresh));
+        Assert.True(File.Exists(foreign));
+    }
+}
