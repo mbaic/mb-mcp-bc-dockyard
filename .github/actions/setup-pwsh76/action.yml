@@ -1,5 +1,5 @@
 name: Set up PowerShell 7.6
-description: Installs the latest stable PowerShell 7.6.x (LTS) on a Windows runner and fails if the resulting pwsh is older than 7.6.
+description: Installs the latest stable PowerShell 7.6.x (LTS) on a Windows runner, verifies the installer against the release SHA-256 file, and fails if the resulting pwsh is older than 7.6.
 inputs:
   token:
     description: GitHub token used to look up the latest 7.6.x release (avoids anonymous rate limits).
@@ -22,8 +22,22 @@ runs:
         if (-not $release) { throw 'No stable PowerShell 7.6.x release found.' }
         $asset = $release.assets | Where-Object { $_.name -like '*-win-x64.msi' } | Select-Object -First 1
         if (-not $asset) { throw "No win-x64 MSI in release $($release.tag_name)." }
+        $hashAsset = $release.assets | Where-Object { $_.name -eq 'hashes.sha256' } | Select-Object -First 1
+        if (-not $hashAsset) { throw "No hashes.sha256 in release $($release.tag_name)." }
+
         $msi = Join-Path $env:RUNNER_TEMP $asset.name
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $msi
+        $hashText = (Invoke-WebRequest -Uri $hashAsset.browser_download_url -UseBasicParsing).Content
+        if ($hashText -is [byte[]]) { $hashText = [System.Text.Encoding]::UTF8.GetString($hashText) }
+        $expected = $null
+        foreach ($line in ($hashText -split "`r?`n")) {
+          if ($line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -eq $asset.name) { $expected = $Matches[1]; break }
+        }
+        if (-not $expected) { throw "No SHA-256 entry for $($asset.name) in hashes.sha256." }
+        $actual = (Get-FileHash -Path $msi -Algorithm SHA256).Hash
+        if ($actual -ne $expected) { throw "SHA-256 mismatch for $($asset.name): expected $expected, got $actual." }
+        Write-Host "SHA-256 verified for $($asset.name)"
+
         $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'ADD_PATH=1' -Wait -PassThru
         if ($p.ExitCode -notin 0, 3010) { throw "msiexec failed with exit code $($p.ExitCode)." }
         Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\PowerShell\7'

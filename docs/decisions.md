@@ -1,6 +1,6 @@
 # Decisions and verified facts
 
-Verified on 2026-12-04 (Phase 0). Sources are official docs, NuGet package metadata and the SDK repository at tag `v2.4.1`.
+Verified on 2026-12-04 (Phase 0 and Phase 0.5). Sources are official docs, NuGet package metadata and the SDK repository at tag `v2.4.1`.
 Phase 0 verification was done from a cloud sandbox without a .NET SDK. Anything about compiling or running on `net11.0`/`net10.0` is proven only by CI.
 
 ## Decisions
@@ -16,6 +16,12 @@ Phase 0 verification was done from a cloud sandbox without a .NET SDK. Anything 
 | D7 | **Error contract:** every tool failure (validation, PowerShell error, timeout) is returned as a tool result with `isError = true`, a clear message and the hint. Never a protocol error, never a server crash. Phase 3 acceptance criterion, proven by the stdio smoke test. | See "Error handling" below. Tools return the error result explicitly. |
 | D8 | Tests use plain xunit asserts, not FluentAssertions. | FluentAssertions 8+ is commercially licensed. |
 | D9 | `Microsoft.Extensions.Hosting` **10.0.15**, `xunit` 2.9.3, `xunit.runner.visualstudio` 3.1.5, `Microsoft.NET.Test.Sdk` 18.12.0. | Latest stable lines that support both `net10.0` and `net11.0`. The SDK itself depends on `Microsoft.Extensions.*` 10.0.14. |
+| D10 | **Plan v2 (2026-12-04) is the scope:** 14 tools for menu items [1] [2] [3] [4] [E] [A] [7] [8] [9]; uninstall/install only via preview → apply with single-use, 10-minute, fingerprint-checked plans; app data never deleted; mandatory server-enforced container selection (`selectionId` + user choice); multi-container support for status, logs, event log, apps, restart, stop; §13 production-readiness controls. | Owner decision. Supersedes the Phase 0 plan (13 read-only/job tools, no destructive operations). Phase 0 code and CI are unaffected. |
+| D11 | CodeQL, dependency review and GitHub secret scanning workflows are gated with `github.event.repository.private == false \|\| vars.ENABLE_GHAS == 'true'`. While the repo is private they are skipped. A free gitleaks full-history scan runs on every push/PR instead (always on). | These GitHub features need GitHub Advanced Security for private repositories. NuGet audit covers dependency vulnerabilities while private. |
+| D12 | Standards followed (plan §13): MCP specification versions supported by SDK 2.4.1 (see below), [MCP security best practices](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices), [OWASP Top 10 for LLM Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/), [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/), [OpenSSF Scorecard practices](https://scorecard.dev/). | Plan §13 asks for versions and links to be recorded. Exact controls are mapped in `docs/security.md`. |
+| D13 | CI pins: every GitHub Action to a full commit SHA (version in a comment); Pester 6.2.0, PSScriptAnalyzer 1.25.0 and BcContainerHelper 6.1.21 to exact versions; gitleaks 8.30.1 with the SHA-256 from the release's official checksums file (values in `.github/pins.psd1`). The PowerShell 7.6.x installer is verified against the SHA-256 in the official release's `hashes.sha256`. A weekly report-only workflow runs the contract tests against the latest BcContainerHelper. | Owner decision (supply chain). Pester 6.2.0 satisfies the plan's "Pester ≥ 5.5" and is what CI already ran in Phase 0 on both PowerShell hosts. |
+| D14 | NuGet lock files (`RestorePackagesWithLockFile`) generated on Windows by `generate-lockfiles.yml` (read-only; log + artifact), committed by hand, then CI uses `dotnet restore --locked-mode`. `RuntimeIdentifiers=win-x64` on the server project keeps `dotnet publish -r win-x64 --no-restore` consistent with the lock file. NuGet audit: `NuGetAuditMode=all`, `NuGetAuditLevel=high`, warnings as errors. | Owner decision. Dependabot keeps lock files updated. |
+| D15 | CodeQL and dependency review live in their own workflow files with per-job least-privilege permissions (`security-events: write` only in the CodeQL job). | They need a schedule trigger and elevated permissions that must not widen `ci.yml`. |
 
 ## ModelContextProtocol 2.4.1 API (verified names)
 
@@ -32,6 +38,12 @@ Sources: package XML docs and nuspec from NuGet ([ModelContextProtocol 2.4.1](ht
   - Consequence (D7): do not rely on thrown exceptions for actionable errors. Return `CallToolResult { IsError = true, Content = [TextContentBlock(message + hint)] }` explicitly, and never throw `McpProtocolException` from tools.
 - **Client for smoke tests:** `new StdioClientTransport(new StdioClientTransportOptions { Command = ..., Arguments = ..., EnvironmentVariables = ... })`, `await McpClient.CreateAsync(transport)`, `client.ListToolsAsync()`, `client.CallToolAsync(name, IReadOnlyDictionary<string, object?>)`; check `result.IsError`. `EnvironmentVariables` entries are applied on top of the inherited environment.
 - **Target frameworks (NuGet nuspec):** `ModelContextProtocol` and `.Core` ship `net8.0`, `net9.0`, `net10.0` and `netstandard2.0` assets. There is **no `net11.0` asset**; a `net11.0` project consumes the `net10.0` asset. The SDK's own CI tests `net10.0`, `net9.0` and `net8.0`. Compatibility with `net11.0` is therefore proven by our own CI (restore, build, test on both TFMs).
+
+## SDK facts relevant to plan v2 (checked in the v2.4.1 tag; per-client behaviour is verified in Phase 3)
+
+- **MCP protocol versions supported:** `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25` and `2026-07-28` (`McpProtocolVersions` in the SDK source). The `2026-07-28` revision removes the `initialize` handshake; the smoke tests must work against whichever version the client negotiates.
+- **Server instructions:** `McpServerOptions.ServerInstructions` (string) carries the `instructions` text of plan §5.6.6.
+- **Elicitation:** `McpServer.ElicitAsync(ElicitRequestParams)` (also a generic overload). It throws `InvalidOperationException` when the client does not advertise elicitation, so tools check the client capability first and fall back to `userChoice`. Form mode supports string/number/boolean and enum schemas: `UntitledSingleSelectEnumSchema`, `TitledSingleSelectEnumSchema`, `UntitledMultiSelectEnumSchema`, `TitledMultiSelectEnumSchema`. Whether VS Code, Copilot CLI and the Copilot app advertise it is **not yet verified** (Phase 3 acceptance).
 
 ## .NET
 

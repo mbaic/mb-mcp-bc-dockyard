@@ -15,7 +15,7 @@ The server reuses the proven logic of `reference/Admin.Containers.AsMenu.ps1` (a
 | **.NET 11** is GA (2026-11-10, STS, support until 2028-11-14). **.NET 10** is LTS with the same end-of-support date. .NET 8/9 are out of support. | Target **.NET 11 first, .NET 10 as fallback** (multi-targeting). |
 | **PowerShell 7.6** is the current LTS (built on .NET 10, GA 2026-03-18). PowerShell 7.7 is still **preview** (verified in Phase 0). PowerShell **7.4 and 7.5** support ended 2026-11-10. **Windows PowerShell 5.1** ships with Windows. | Run BcContainerHelper in the **newest installed PowerShell 7 (≥ 7.6)**, with automatic fallback to **Windows PowerShell 5.1** (§7.6). |
 | With stdio, **stdout is reserved for JSON-RPC**; logs may go to stderr. BcContainerHelper prints heavily via `Write-Host`. | PowerShell must never share the server's stdout → run PowerShell as a **child process**. |
-| VS Code docs: *"Neither a tool selection nor a server's `readOnlyHint` annotation is a substitute for the applicable approval policy."* Copilot CLI does not guarantee annotation-based approval. | Annotations are hints only. **Safety comes from the tool set itself**: v1 exposes no destructive operations. |
+| VS Code docs: *"Neither a tool selection nor a server's `readOnlyHint` annotation is a substitute for the applicable approval policy."* Copilot CLI does not guarantee annotation-based approval. | Annotations are hints only. **Safety is enforced by the server**: fixed allowlist of operations, mandatory user container selection (§5.6) and preview → apply for uninstall/install (§5.4). The only state-changing tools are restart, stop, uninstall/unpublish and install/upgrade; none deletes app data. |
 | Copilot CLI MCP calls may time out on long silent operations (~5 min reported). | Long operations use an **async job pattern** (start → poll). |
 | BcContainerHelper supports PowerShell 7 but has known edge cases (e.g. BC 28 PSSession issue #4101, fixed for BC 29; SqlServer/NAVTools assembly conflicts). | Keep the 5.1 fallback, keep module code 5.1-compatible, and record which PowerShell ran each call. |
 | BcContainerHelper needs admin rights unless `Check-BcContainerHelperPermissions -Fix` was run once. MCP clients start servers non-elevated. | Detect access errors and return an actionable hint. |
@@ -23,7 +23,7 @@ The server reuses the proven logic of `reference/Admin.Containers.AsMenu.ps1` (a
 
 ### 1.2 Non-goals (v1)
 
-- Destructive operations only where listed in §5 (stop, restart, uninstall/unpublish apps, install/upgrade apps). Uninstall and install are only possible through the **preview → apply** pattern (§5.4). Everything in §5.5 is excluded.
+- State-changing operations only where listed in §5: restart (also starts a stopped container), stop, uninstall/unpublish apps, install/upgrade apps. Uninstall and install are only possible through the **preview → apply** pattern (§5.4). Everything in §5.5 is excluded.
 - Never delete app data (no `doNotSaveData`/`doNotSaveSchema` anywhere).
 - No credentials handling (no BC passwords, no live authenticated API calls).
 - No remote/HTTP transport, no cloud sessions (cloud sandboxes cannot reach local Docker).
@@ -91,7 +91,7 @@ Key rules:
 │           ├── DiagnosticsTools.cs          # event log, api info
 │           └── JobTools.cs                  # get_job_status, list_jobs
 ├── tests/
-│   ├── BcDockyard.Tests/              # Pester 5
+│   ├── BcDockyard.Tests/              # Pester ≥ 5.5 (pinned in .github/pins.psd1)
 │   │   ├── TestHelpers.ps1
 │   │   ├── BcDockyard.Tests.ps1
 │   │   ├── Runner.Tests.ps1
@@ -113,8 +113,21 @@ Key rules:
 │   ├── configuration.md                     # mcp-config.json, env vars, approvals
 │   ├── tools.md                             # tool reference (generated or hand-written)
 │   ├── testing-checklist.md                 # manual checks on a real machine
+│   ├── security.md                          # threat model, control map, repo settings (§13)
+│   ├── release-checklist.md                 # incl. "Before going public"
 │   └── decisions.md                         # verified SDK API notes, design decisions
-├── .github/workflows/ci.yml
+├── .github/
+│   ├── workflows/
+│   │   ├── ci.yml                           # static, pester, contract, dotnet, secret-scan (§10)
+│   │   ├── codeql.yml                       # gated by §10 GHAS condition
+│   │   ├── dependency-review.yml            # PRs, gated by §10 GHAS condition
+│   │   ├── contract-drift.yml               # weekly, latest BcContainerHelper, report only
+│   │   └── generate-lockfiles.yml           # manual/push: prints and uploads packages.lock.json
+│   ├── actions/setup-pwsh76/action.yml      # PowerShell 7.6.x install with SHA-256 check
+│   ├── scripts/                             # CI helper scripts
+│   └── dependabot.yml                       # NuGet + GitHub Actions, weekly
+├── SECURITY.md
+├── CHANGELOG.md
 ├── BcDockyard.slnx                          # .slnx solution format (decision Phase 0)
 ├── global.json                              # .NET 11 SDK, rollForward latestFeature
 ├── Directory.Build.props
@@ -314,7 +327,7 @@ param([Parameter(Mandatory)][string] $ResultPath)
 - `ModelContextProtocol` **2.4.1** (pin exact). Phase 0 confirmed availability; CI must prove it restores and runs on both `net11.0` and `net10.0`.
 - `Microsoft.Extensions.Hosting` (latest stable that supports both targets).
 - SDK: build with the **.NET 11 SDK** (`global.json` with `"rollForward": "latestFeature"`); it builds the `net10.0` target too.
-- Tests: `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, `FluentAssertions` (or plain asserts).
+- Tests: `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, plain xUnit asserts (FluentAssertions 8+ is commercially licensed and must not be added, §13.7).
 
 ### 7.2 Phase-0 verification (mandatory before coding)
 
@@ -397,7 +410,7 @@ Multi-container state changes acquire the locks of **all** selected containers u
 
 - Multi-container jobs process containers sequentially and record `steps: [{ container, status, startedUtc, finishedUtc, result?, error?, hint? }]`; the job status is `succeeded` only if all steps succeeded, otherwise `failed` with per-step detail (`partiallySucceeded: true` when at least one step succeeded).
 - `JobInfo { string JobId; string Operation; IReadOnlyList<string> Containers; string Status ("running"|"succeeded"|"failed"|"timedOut"|"cancelled"); DateTimeOffset StartedUtc; DateTimeOffset? FinishedUtc; double ElapsedSeconds; JsonElement? Result; string? Error; string? Hint; IReadOnlyList<string> LogTail (last 20 lines) }`.
-- `StartJob(operation, container, parameters)`: validates, takes the container lock (released when the job ends), starts `Task.Run` with its own `CancellationTokenSource` (independent of the MCP request) and `BCDOCKYARD_JOB_TIMEOUT_SECONDS`.
+- `StartJob(operation, containers, parameters)` (one or several containers; §5.2 is authoritative): validates, takes the container lock (released when the job ends), starts `Task.Run` with its own `CancellationTokenSource` (independent of the MCP request) and `BCDOCKYARD_JOB_TIMEOUT_SECONDS`.
 - Keep at most 50 jobs; evict finished jobs older than 24 h. Jobs are in memory and lost when the server restarts (document this).
 - On server shutdown (`IHostApplicationLifetime.ApplicationStopping`): cancel running jobs, kill child processes.
 
@@ -413,7 +426,7 @@ Multi-container state changes acquire the locks of **all** selected containers u
 Each tool method:
 1. Validate input (InputValidator).
 2. Read-only: `await runner.RunAsync(...)` → on success return typed result / JSON; on failure throw the SDK's tool-error mechanism with `message + hint`.
-3. State-changing: `jobManager.StartJob(...)` → return `{ jobId, status, container, operation, pollWith: "get_job_status" }`. Apply tools first consume the plan (§7.9).
+3. State-changing: `jobManager.StartJob(...)` → return `{ jobId, status, containers[], operation, pollWith: "get_job_status" }` (apply tools: `container` and `planId` as in §5.3). Apply tools first consume the plan (§7.9).
 4. **Error contract (decision Phase 0):** every tool failure (validation, PowerShell error, timeout, rejected plan) comes back as a **tool result with `isError = true`**, a clear message and the `hint` when available. Never a protocol error, never a server crash, never a stack trace. If the SDK maps thrown exceptions differently, return the error result explicitly. Proven by the stdio smoke test (Phase 3 acceptance criterion).
 5. Cap any text payload at 64 KB with `truncated: true`.
 
@@ -539,18 +552,23 @@ On a Windows machine with at least one test container:
 
 ---
 
-## 10. CI (.github/workflows/ci.yml)
+## 10. CI (.github/workflows)
 
-Triggers: `push` to `main` and `feature/**`, `pull_request`, `workflow_dispatch`. `permissions: contents: read`. All actions pinned to full commit SHAs (§13.7); `dotnet restore --locked-mode`. Concurrency group per ref with cancel-in-progress. All jobs `runs-on: windows-latest`, `actions/checkout@v5`.
+Triggers (`ci.yml`): `push` to `main` and `feature/**`, `pull_request`, `workflow_dispatch`. `permissions: contents: read` by default; elevated per job only where needed. **All actions are pinned to full commit SHAs** with the version in a comment (§13.7), Dependabot keeps them current; `actions/checkout` uses `persist-credentials: false`. No `pull_request_target`. PowerShell Gallery modules are pinned to exact versions in `.github/pins.psd1` (§13.7). Concurrency group per ref with cancel-in-progress. `dotnet restore --locked-mode` once the `packages.lock.json` files are committed. All jobs `runs-on: windows-latest` unless stated.
 
-| Job | Steps |
+**GHAS gate** for CodeQL, dependency review and any GitHub secret-scanning workflow: `if: github.event.repository.private == false || vars.ENABLE_GHAS == 'true'` (these need GitHub Advanced Security while the repository is private; they switch on automatically when it goes public).
+
+| Workflow / job | Steps |
 |---|---|
-| `powershell-static` | Parse all `.ps1/.psm1/.psd1` under `src/` and `tests/` with the PowerShell parser on 5.1 **and** 7; assert UTF-8 BOM; PSScriptAnalyzer on `src/BcDockyard` (errors fail, warnings annotated; exclude `PSAvoidUsingWriteHost` only if used). |
-| `pester` (matrix: `powershell` = 5.1, `pwsh` = **PowerShell 7.6 LTS installed explicitly** (latest 7.6.x patch); fail the job if `pwsh` < 7.6) | Install Pester ≥ 5.5 (`-SkipPublisherCheck`); run `tests/BcDockyard.Tests` excluding the contract file; JUnit results uploaded. |
-| `contract` (matrix: `powershell`, `pwsh` 7.6 installed explicitly) | Install Pester + BcContainerHelper; run the contract tests in both hosts. |
-| `codeql` | CodeQL for C# and GitHub Actions (push/PR to main, weekly schedule). |
-| `dependency-review` | On PRs: `actions/dependency-review-action` (fail on high/critical). |
-| `dotnet` (matrix: `net11.0`, `net10.0`) | `actions/setup-dotnet@v5` installing both `11.0.x` and `10.0.x` (multi-line `dotnet-version`); `dotnet restore`, `dotnet build -c Release` (warnings as errors), `dotnet test -c Release -f <tfm>` (includes smoke tests); `dotnet publish -f <tfm>` and verify the `ps\` folder is present in output. |
+| `ci.yml` / `secret-scan` | Full-history **gitleaks** scan (`fetch-depth: 0`), pinned version with SHA-256-verified download, fails on findings; always on (also while private). |
+| `ci.yml` / `powershell-static` | Parse all `.ps1/.psm1/.psd1` under `src/` and `tests/` with the PowerShell parser on 5.1 **and** 7; assert UTF-8 BOM; PSScriptAnalyzer (pinned) on `src/BcDockyard` (errors fail, warnings annotated; exclude `PSAvoidUsingWriteHost` only if used). |
+| `ci.yml` / `pester` (matrix: `powershell` = 5.1, `pwsh` = **PowerShell 7.6 LTS installed explicitly**, latest 7.6.x, installer verified against the release SHA-256; fail if `pwsh` < 7.6 or a preview) | Install pinned Pester (≥ 5.5); run `tests/BcDockyard.Tests` excluding the contract file; JUnit results uploaded. |
+| `ci.yml` / `contract` (matrix: `powershell`, `pwsh` 7.6 installed explicitly) | Install pinned Pester + pinned BcContainerHelper; run the contract tests in both hosts. |
+| `ci.yml` / `dotnet` (matrix: `net11.0`, `net10.0`) | `actions/setup-dotnet` installing both `11.0.x` and `10.0.x`; `dotnet restore --locked-mode`, `dotnet build -c Release` (warnings as errors, NuGet audit), `dotnet test -c Release -f <tfm>` (includes smoke tests); `dotnet publish -f <tfm> -r win-x64 --no-restore` and verify the `ps\` folder is present in output. |
+| `codeql.yml` / `analyze` (C#, Actions) | CodeQL on push/PR to `main` and weekly; `security-events: write` for this job only; GHAS gate. |
+| `dependency-review.yml` | On PRs: `actions/dependency-review-action`, fail on high/critical; GHAS gate. |
+| `contract-drift.yml` | Weekly: contract tests against the **latest** BcContainerHelper in both hosts; **report only** (never blocks PRs). |
+| `generate-lockfiles.yml` | Manual (and on csproj/props changes on feature branches): generates `packages.lock.json` on Windows, prints them to the log and uploads them as an artifact; no write permission. The files are committed by hand; Dependabot keeps them updated. |
 
 ---
 
@@ -561,14 +579,14 @@ Each phase ends with green local tests and green CI.
 | Phase | Deliverables | Acceptance criteria |
 |---|---|---|
 | **0. Setup & verification** | Repo skeleton (§3), `global.json`, `.gitattributes`, `.editorconfig`, `Directory.Build.props` (`TargetFrameworks` net11.0;net10.0), `BcDockyard.slnx`, empty projects, CI skeleton; `docs/decisions.md` with verified SDK 2.4.1 API names, net11/net10 compatibility, PowerShell 7.6/7.7 status (§7.2) and the Phase 0 decisions. | CI runs on both target frameworks (empty test suites pass); decisions documented with links. |
-| **0.5 Hardening baseline** | §13.7 items that apply to an empty repo: SHA-pinned actions, lock files + locked-mode restore, NuGet audit, Dependabot, CodeQL + dependency review workflows, `SECURITY.md`, `CHANGELOG.md`, `docs/security.md` (threat model skeleton), documented repo settings (branch protection, secret scanning). | All CI jobs green incl. CodeQL; repo settings documented for the owner to switch on. |
+| **0.5 Hardening baseline** | §13.7 items that apply to an empty repo: SHA-pinned actions, pinned PowerShell Gallery modules and hash-verified downloads, NuGet lock files + locked-mode restore + NuGet audit, Dependabot, gitleaks full-history scan, CodeQL + dependency review workflows (GHAS-gated), weekly BcContainerHelper drift report, lock-file generator, `SECURITY.md`, `CHANGELOG.md`, `docs/security.md` (threat model skeleton incl. repo settings), `docs/release-checklist.md`; plan wording fixes. | All CI jobs green (CodeQL and dependency review skipped by the GHAS gate while private); repo settings documented for the owner to switch on. |
 | **1. PowerShell module** | `BcDockyard` functions + helpers (§6.1–6.3) ported from the reference. | Pester unit tests green on 5.1 and 7; PSScriptAnalyzer clean of errors; contract tests green. |
 | **2. Runner** | `Invoke-BcDockyardOperation.ps1` (§6.4). | Runner tests green; manual run with stdin JSON works. |
 | **3. Server core** | Program, options, validator, PowerShellHostResolver, PowerShellRunner (with fallback policy), ContainerLocks, JobManager, PlanStore, SelectionStore, Redactor, AuditLog, rate limiting; elicitation verified per client and recorded (§5.4, §5.6). | xUnit tests for these green on net11.0 and net10.0; stdio smoke test proves the error contract (§7.10 point 4). |
 | **4. Read-only tools** | `list_containers`, `get_container_status`, `get_container_logs`, `get_event_log_errors`, `get_api_access_info`, `list_apps`. | Smoke test lists them with correct annotations; manual check on a real container (if available). |
 | **5. Container job tools** | `restart_container`, `stop_container`, `get_job_status`, `list_jobs`. | Job and lock tests green; smoke test covers them. |
 | **6. App tools** | `preview_uninstall_apps`, `uninstall_apps`, `preview_install_apps`, `install_apps` with the preview → apply pattern (§5.4). | Plan, fingerprint and apply tests green; smoke test asserts the full 14-tool set, annotations and excluded names. |
-| **7. Docs & release** | `README.md` (what, prerequisites, install, register via Copilot CLI, tool list, safety model incl. preview → apply, PowerShell/.NET fallback behaviour, limitations), `docs/configuration.md`, `docs/tools.md`, `docs/testing-checklist.md`; publish instructions. | Docs match behaviour; checklist executed or explicitly marked pending. |
+| **7. Docs & release** | `README.md` (what, prerequisites, install, register via Copilot CLI, tool list, safety model incl. preview → apply, PowerShell/.NET fallback behaviour, limitations), `docs/configuration.md`, `docs/tools.md`, `docs/testing-checklist.md`, `docs/release-checklist.md` (incl. the "Before going public" section), `docs/security.md` completed; SBOM and checksums for releases; publish instructions. | Docs match behaviour; checklists executed or explicitly marked pending; every "Before going public" item done before the repository is made public. |
 
 ---
 
@@ -632,9 +650,13 @@ Applies to every phase. Follow the **latest MCP specification version supported 
 - Exact version pins; **NuGet lock files** (`RestorePackagesWithLockFile=true`, `--locked-mode` in CI); **NuGet audit** enabled with build failure on high/critical vulnerabilities (`NuGetAuditLevel=high`, `NuGetAuditMode=all`).
 - Test assertions: plain xUnit `Assert` (FluentAssertions 8+ is commercially licensed; do not add it or other licence-restricted packages). Licence check: only OSI-approved licences in dependencies.
 - GitHub Actions: pin every action to a **full commit SHA** (comment with the version); `permissions: contents: read` by default, elevated per job only if needed; no `pull_request_target`.
-- **Dependabot** for NuGet and GitHub Actions (weekly).
+- **Dependabot** for NuGet (including lock files) and GitHub Actions SHAs (weekly).
 - **CodeQL** (C# and GitHub Actions) on push/PR to main and weekly.
-- Secret scanning + push protection enabled on the repo (document as a repo setting to switch on).
+- **Secret scanning:** gitleaks over the full git history on every push/PR (pinned version, SHA-256-verified download, always on). GitHub secret scanning + push protection enabled on the repo (document as a repo setting; needs GHAS while private).
+- **GHAS-gated workflows** (CodeQL, dependency review, GitHub secret scanning): `if: github.event.repository.private == false || vars.ENABLE_GHAS == 'true'`; they switch on when the repo goes public. NuGet audit covers dependency vulnerabilities while private.
+- PowerShell Gallery modules used in CI (Pester, PSScriptAnalyzer, BcContainerHelper) pinned to exact versions; the PowerShell 7.6.x installer is verified against the official release SHA-256 file; a weekly report-only job tests the latest BcContainerHelper to detect drift.
+- Lock files are generated on Windows by a read-only workflow (artifact + log) and committed; Dependabot keeps them updated.
+- The repository stays private until `docs/release-checklist.md` → "Before going public" is complete.
 - Branch protection for `main`: PR required, all CI jobs required, no force push (document as a repo setting).
 - Release builds: deterministic (`ContinuousIntegrationBuild=true`), SBOM generated (CycloneDX or `Microsoft.Sbom.Tool`) and attached to the release; SHA-256 checksums published. Code signing optional (document how, not required for v1).
 - `SECURITY.md` (how to report vulnerabilities), `CHANGELOG.md`, SemVer versions.

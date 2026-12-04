@@ -3,7 +3,7 @@
 param([string] $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path)
 
 $ErrorActionPreference = 'Stop'
-Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -SkipPublisherCheck
+& (Join-Path $PSScriptRoot 'Install-PinnedModule.ps1') -Name PSScriptAnalyzer
 Import-Module PSScriptAnalyzer
 
 $results = @(Invoke-ScriptAnalyzer -Path (Join-Path $Root 'src\BcDockyard') -Recurse -Severity Error, Warning)

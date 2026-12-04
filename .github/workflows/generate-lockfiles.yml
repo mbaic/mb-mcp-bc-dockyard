@@ -1,0 +1,46 @@
+name: Generate lock files
+
+# Generates packages.lock.json on Windows (the CI platform). Read-only permissions: the files are
+# printed to the log and uploaded as an artifact; download and commit them manually.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/**']
+    paths:
+      - '**/*.csproj'
+      - 'Directory.Build.props'
+      - 'global.json'
+      - '.github/workflows/generate-lockfiles.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: |
+            11.0.x
+            10.0.x
+      - name: Restore (re-evaluate lock files)
+        run: dotnet restore --force-evaluate
+      - name: Print lock files
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Filter packages.lock.json | ForEach-Object {
+            $rel = $_.FullName.Substring((Get-Location).Path.Length).TrimStart('\', '/')
+            Write-Host "::group::LOCKFILE $rel"
+            Write-Host "<<<LOCKFILE $rel"
+            Get-Content $_.FullName -Raw | Write-Host
+            Write-Host "LOCKFILE>>>"
+            Write-Host '::endgroup::'
+          }
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: lock-files
+          path: '**/packages.lock.json'

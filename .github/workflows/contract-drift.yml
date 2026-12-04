@@ -1,0 +1,37 @@
+name: Contract drift (latest BcContainerHelper)
+
+# Report-only: runs the contract tests against the LATEST BcContainerHelper to detect drift early.
+# Never required for PRs; a failure here means a pin refresh and/or module update should be looked at.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract-latest:
+    name: contract-latest (${{ matrix.shell }})
+    runs-on: windows-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install PowerShell 7.6
+        if: matrix.shell == 'pwsh'
+        uses: ./.github/actions/setup-pwsh76
+        with:
+          token: ${{ github.token }}
+      - name: Install BcContainerHelper (latest)
+        run: ./.github/scripts/Install-PinnedModule.ps1 -Name BcContainerHelper -Latest
+      - name: Run contract tests
+        run: ./.github/scripts/Invoke-PesterSuite.ps1 -Suite contract -ResultPath "$env:RUNNER_TEMP/contract-latest-${{ matrix.shell }}.xml"

@@ -4,6 +4,8 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>BcDockyard.Mcp</RootNamespace>
     <AssemblyName>BcDockyard.Mcp</AssemblyName>
+    <!-- Part of the restore graph so the lock file covers `dotnet publish -r win-x64` (locked mode). -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
 
   <ItemGroup>
