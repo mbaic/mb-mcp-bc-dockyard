@@ -54,7 +54,7 @@ Everything that comes back from a container (logs, event messages, app names, fi
 
 | Setting | Value |
 |---|---|
-| Branch protection for `main` | Require a pull request; require status checks `secret-scan`, `powershell-static`, `pester`, `contract`, `dotnet` (all legs); no force pushes; no deletions |
+| Branch protection for `main` | No pull request required (single-owner workflow); require status checks `secret-scan`, `powershell-static`, `pester`, `contract`, `dotnet` (all legs); no force pushes; no deletions |
 | Secret scanning and push protection | On (needs GitHub Advanced Security while private; free when public) |
 | Private vulnerability reporting | On |
 | Dependency graph and Dependabot alerts/security updates | On |

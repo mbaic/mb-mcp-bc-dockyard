@@ -146,7 +146,7 @@ Key rules:
 - **Tool names**: lowercase snake_case, ≤ 30 characters. Server name in config: `bc-dockyard`.
 - **Results**: JSON with camelCase properties, ISO 8601 UTC timestamps, no secrets.
 - **.gitattributes**: `*.ps1 text eol=crlf`, `*.psm1 text eol=crlf`, `*.psd1 text eol=crlf`, `*.cs text eol=crlf`.
-- **Commits**: small, one phase or sub-phase per commit; CI must be green before merging to `main`.
+- **Commits and merging**: **no pull requests** (owner decision, 2026-12-04). Work on a branch, push it so CI runs, and once all CI jobs are green squash the branch into one commit and fast-forward `main` to it (one commit per phase or sub-phase). `main` is protected by required CI status checks and no force pushes, not by reviews.
 
 ---
 
@@ -298,7 +298,11 @@ Module functions always take **one** container (`-Name`); multi-container handli
   - numeric ranges via `[ValidateRange()]`.
 - Every function that targets a container calls `Assert-BcDockyardContainer` first (rejects non-BC containers and unknown names with a clear message).
 - Return `[pscustomobject]` with exactly the documented properties. Convert `DateTime` to ISO 8601 strings (`.ToUniversalTime().ToString('o')`) **before** returning, because `ConvertTo-Json` in 5.1 emits `\/Date(...)\/`.
-- No `Write-Host` for data. BcContainerHelper's own output is acceptable (it ends up in the captured log tail).
+- No `Write-Host` for data, no `Read-Host`, no `exit` anywhere in the module. BcContainerHelper's own output is acceptable (it ends up in the captured log tail).
+- **BcContainerHelper calls:** always named parameters, and **never a common parameter** (`-ErrorAction`, `-Verbose`, ...) on any BcContainerHelper command. Some of its functions are plain functions that reject them (`Get-BcContainers`, `Get-BcContainerServerConfiguration`), and several have no `[CmdletBinding()]` in their source (e.g. `Get-BcContainerAppInfo`, `Invoke-ScriptInBcContainer`); the module never passes common parameters to any of them (`docs/decisions.md` records what the contract job measured). App state always uses `-tenantSpecificProperties` (without it `IsInstalled` is not populated). Contract tests enforce this on the real module.
+- **docker:** always call plain `docker` (never `docker.exe`) through the helper `Invoke-BcDockyardDocker`. Windows PowerShell 5.1 turns native stderr into terminating errors when `$ErrorActionPreference = 'Stop'` and stderr is redirected, so the helper sets a locally scoped `'Continue'`, merges stderr with `2>&1`, and decides success from `$LASTEXITCODE` (non-zero throws with the stderr text). Tests run against a real `docker.cmd` fake on `PATH` on both hosts.
+- **Arrays:** a function that returns a collection returns **one array** (`, $array`), also when it is empty or has one element. Callers assign it directly and never wrap a function call in `@(...)` (that would produce a one-element array containing an empty array). Properties that hold lists are assigned from such arrays or from `.ToArray()`. Tests cover 0, 1 and n results and the JSON (`[]`, `[x]`).
+- Unit tests use stubs with the **real signatures** of the BcContainerHelper commands; a contract test compares every stub with the real function of the pinned version.
 - Errors: `throw` with a message that a human can act on; never swallow.
 - `Import-Module BcContainerHelper -DisableNameChecking` inside the module (`RequiredModules` in the psd1 is not used, to keep import errors catchable and messageable).
 
@@ -315,7 +319,7 @@ param([Parameter(Mandatory)][string] $ResultPath)
 5. Write the result file as UTF-8 (no BOM):
    - success: `{ "ok": true, "data": <result>, "warnings": [] }`
    - failure: `{ "ok": false, "error": { "message": "...", "type": "ExceptionTypeName", "hint": "..." } }`
-6. `ConvertTo-Json -Depth 8 -Compress`. Arrays must stay arrays even with 0 or 1 element (wrap with `@()` and use `-InputObject` / `,@(...)` patterns; add tests for 0, 1, n elements).
+6. `ConvertTo-Json -Depth 8 -Compress`. Arrays must stay arrays even with 0 or 1 element: module functions already return one array (§6.3 "Arrays"), the runner serializes with `ConvertTo-Json -InputObject` and never wraps a function call in `@(...)`; add tests for 0, 1, n elements.
 7. Exit code `0` when a result file was written (including handled failures); non-zero only if the runner itself crashed before writing.
 8. `$ProgressPreference='SilentlyContinue'`, `$ErrorActionPreference='Stop'` inside the runner (child process only).
 
@@ -561,7 +565,7 @@ On a Windows machine with at least one test container:
 
 ## 10. CI (.github/workflows)
 
-Triggers (`ci.yml`): `push` to `main` and `feature/**`, `pull_request`, `workflow_dispatch`. `permissions: contents: read` by default; elevated per job only where needed. **All actions are pinned to full commit SHAs** with the version in a comment (§13.7), Dependabot keeps them current; `actions/checkout` uses `persist-credentials: false`. No `pull_request_target`. PowerShell Gallery modules are pinned to exact versions in `.github/pins.psd1` (§13.7). Concurrency group per ref with cancel-in-progress. `dotnet restore --locked-mode` once the `packages.lock.json` files are committed. All jobs `runs-on: windows-latest` unless stated.
+Triggers (`ci.yml`): `push` to `main`, `feature/**` and `claude/**`, `pull_request`, `workflow_dispatch`. `permissions: contents: read` by default; elevated per job only where needed. **All actions are pinned to full commit SHAs** with the version in a comment (§13.7), Dependabot keeps them current; `actions/checkout` uses `persist-credentials: false`. No `pull_request_target`. PowerShell Gallery modules are pinned to exact versions in `.github/pins.psd1` (§13.7). Concurrency group per ref with cancel-in-progress. `dotnet restore --locked-mode` once the `packages.lock.json` files are committed. All jobs `runs-on: windows-latest` unless stated.
 
 **GHAS gate** for CodeQL, dependency review and any GitHub secret-scanning workflow: `if: github.event.repository.private == false || vars.ENABLE_GHAS == 'true'` (these need GitHub Advanced Security while the repository is private; they switch on automatically when it goes public).
 
@@ -664,7 +668,7 @@ Applies to every phase. Follow the **latest MCP specification version supported 
 - PowerShell Gallery modules used in CI (Pester, PSScriptAnalyzer, BcContainerHelper) pinned to exact versions; the PowerShell 7.6.x installer is verified against the official release SHA-256 file; a weekly report-only job tests the latest BcContainerHelper to detect drift.
 - Lock files are generated on Windows by a read-only workflow (artifact + log) and committed; Dependabot keeps them updated.
 - The repository stays private until `docs/release-checklist.md` → "Before going public" is complete.
-- Branch protection for `main`: PR required, all CI jobs required, no force push (document as a repo setting).
+- Branch protection for `main`: **no pull request required** (single-owner workflow, §4); all CI status checks required; no force pushes; no deletions (document as a repo setting).
 - Release builds: deterministic (`ContinuousIntegrationBuild=true`), SBOM generated (CycloneDX or `Microsoft.Sbom.Tool`) and attached to the release; SHA-256 checksums published. Code signing optional (document how, not required for v1).
 - `SECURITY.md` (how to report vulnerabilities), `CHANGELOG.md`, SemVer versions.
 

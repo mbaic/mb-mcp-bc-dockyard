@@ -9,7 +9,7 @@ The repository stays private until everything is production-ready and tested. Co
 - [ ] A licence file is chosen and committed (OSI-approved), and dependency licences are checked (plan 13.7).
 - [ ] `README.md` is complete (what, prerequisites, install, register via Copilot CLI, tool list, safety model, fallbacks, limitations).
 - [ ] `SECURITY.md` is accurate, and **private vulnerability reporting** is enabled in the repository settings.
-- [ ] Branch protection for `main` is enabled (see `docs/security.md`).
+- [ ] Branch protection for `main` is enabled (see `docs/security.md`): no pull request required, all CI status checks required, no force pushes.
 - [ ] **Secret scanning and push protection** are enabled.
 - [ ] Make the repository public, then confirm the GHAS-gated workflows run and are green: **CodeQL** and **dependency review** (they switch on automatically for public repositories).
 - [ ] Dependabot alerts and security updates are enabled; no open high or critical alerts.
