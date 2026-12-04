@@ -1,0 +1,29 @@
+# TEMPORARY: prints values that are pinned in CI (removed again in the same PR).
+name: bootstrap-pins
+on:
+  push:
+    branches: ['feature/phase-0.5']
+    paths: ['.github/workflows/bootstrap-pins.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pins:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '8.30.1'
+          $base = "https://github.com/gitleaks/gitleaks/releases/download/v$ver"
+          Invoke-WebRequest "$base/gitleaks_${ver}_checksums.txt" -OutFile checksums.txt
+          Invoke-WebRequest "$base/gitleaks_${ver}_windows_x64.zip" -OutFile gl.zip
+          Write-Host '::group::PIN gitleaks'
+          Get-Content checksums.txt | Select-String 'windows_x64'
+          Write-Host "actual: $((Get-FileHash gl.zip -Algorithm SHA256).Hash)"
+          Write-Host '::endgroup::'
+          foreach ($m in 'Pester', 'PSScriptAnalyzer', 'BcContainerHelper') {
+            $f = Find-Module -Name $m -Repository PSGallery
+            Write-Host "PIN module $m $($f.Version)"
+          }
+          Write-Host "PIN runner pwsh $($PSVersionTable.PSVersion)"
