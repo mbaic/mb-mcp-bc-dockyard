@@ -11,9 +11,9 @@ The server reuses the proven logic of `reference/Admin.Containers.AsMenu.ps1` (a
 | Fact | Consequence |
 |---|---|
 | Copilot CLI and Copilot in VS Code (Copilot harness, the default in current VS Code; the deprecated "Local" harness does not read it) both read `~/.copilot/mcp-config.json` (top-level `mcpServers`, `"type": "stdio"`). The Copilot app is built on Copilot CLI and shows CLI-configured MCP servers automatically. | **Register once through Copilot CLI** (`copilot mcp add`), which writes that file → available in VS Code, CLI and the Copilot app. |
-| Official C# SDK `ModelContextProtocol` **2.4.0** is the current stable NuGet release. | Use it, pinned to `2.4.0`. |
+| Official C# SDK `ModelContextProtocol` **2.4.1** is the current stable NuGet release. | Use it, pinned to `2.4.1`. |
 | **.NET 11** is GA (2026-11-10, STS, support until 2028-11-14). **.NET 10** is LTS with the same end-of-support date. .NET 8/9 are out of support. | Target **.NET 11 first, .NET 10 as fallback** (multi-targeting). |
-| **PowerShell 7.6** is the current LTS (built on .NET 10, GA 2026-03-18). PowerShell 7.7 (on .NET 11) may be GA; verify. PowerShell 7.4 support ended 2026-11-10. **Windows PowerShell 5.1** ships with Windows. | Run BcContainerHelper in the **newest installed PowerShell 7 (≥ 7.6)**, with automatic fallback to **Windows PowerShell 5.1** (§7.6). |
+| **PowerShell 7.6** is the current LTS (built on .NET 10, GA 2026-03-18). PowerShell 7.7 (on .NET 11) is still in preview (verified 2026-12-04) and is never used. PowerShell 7.4 and 7.5 support ended 2026-11-10. **Windows PowerShell 5.1** ships with Windows. | Run BcContainerHelper in the **newest installed PowerShell 7 (≥ 7.6)**, with automatic fallback to **Windows PowerShell 5.1** (§7.6). |
 | With stdio, **stdout is reserved for JSON-RPC**; logs may go to stderr. BcContainerHelper prints heavily via `Write-Host`. | PowerShell must never share the server's stdout → run PowerShell as a **child process**. |
 | VS Code docs: *"Neither a tool selection nor a server's `readOnlyHint` annotation is a substitute for the applicable approval policy."* Copilot CLI does not guarantee annotation-based approval. | Annotations are hints only. **Safety comes from the tool set itself**: v1 exposes no destructive operations. |
 | Copilot CLI MCP calls may time out on long silent operations (~5 min reported). | Long operations use an **async job pattern** (start → poll). |
@@ -36,7 +36,7 @@ The server reuses the proven logic of `reference/Admin.Containers.AsMenu.ps1` (a
 Copilot client (VS Code / CLI / Copilot app)
         │  stdio JSON-RPC (MCP)
         ▼
-BcDockyard.Mcp.exe  (.NET 11, fallback .NET 10; ModelContextProtocol 2.4.0)
+BcDockyard.Mcp.exe  (.NET 11, fallback .NET 10; ModelContextProtocol 2.4.1)
   ├─ Tools (14, validated inputs, typed results)
   ├─ JobManager (in-memory async jobs for long operations)
   ├─ Concurrency guard (global limit + per-container lock for state changes)
@@ -108,7 +108,7 @@ Key rules:
 │   ├── testing-checklist.md                 # manual checks on a real machine
 │   └── decisions.md                         # verified SDK API notes, design decisions
 ├── .github/workflows/ci.yml
-├── BcDockyard.sln
+├── BcDockyard.slnx
 ├── global.json                              # .NET 11 SDK, rollForward latestFeature
 ├── Directory.Build.props
 ├── .editorconfig
@@ -230,26 +230,26 @@ param([Parameter(Mandatory)][string] $ResultPath)
 
 ### 7.1 Packages
 
-- `ModelContextProtocol` **2.4.0** (pin exact). Phase 0 must confirm it restores and runs on both `net11.0` and `net10.0`.
+- `ModelContextProtocol` **2.4.1** (pin exact). Phase 0 must confirm it restores and runs on both `net11.0` and `net10.0`.
 - `Microsoft.Extensions.Hosting` (latest stable that supports both targets).
 - SDK: build with the **.NET 11 SDK** (`global.json` with `"rollForward": "latestFeature"`); it builds the `net10.0` target too.
-- Tests: `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, `FluentAssertions` (or plain asserts).
+- Tests: `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, plain asserts (FluentAssertions 8+ is commercially licensed, so it is not used).
 
 ### 7.2 Phase-0 verification (mandatory before coding)
 
-Read the SDK 2.4.0 README and official samples (github.com/modelcontextprotocol/csharp-sdk, Microsoft Learn quickstart "Create a minimal MCP server using C#") and record in `docs/decisions.md` the exact 2.4.0 names for:
+Read the SDK 2.4.1 README and official samples (github.com/modelcontextprotocol/csharp-sdk, Microsoft Learn quickstart "Create a minimal MCP server using C#") and record in `docs/decisions.md` the exact 2.4.1 names for:
 - host registration (expected shape: `builder.Services.AddMcpServer().WithStdioServerTransport().WithToolsFromAssembly()`),
 - tool attributes (expected: `[McpServerToolType]` on the class, `[McpServerTool]` on methods, `[Description]` on methods/parameters),
 - annotation properties on the tool attribute (expected: `ReadOnly`, `Destructive`, `Idempotent`, `OpenWorld`, `Title`),
 - structured output support (`UseStructuredContent` or equivalent),
-- how thrown exceptions become tool error results (`isError: true`),
+- how thrown exceptions become tool error results (`isError: true`). Contract (decided 2026-12-04, Phase 3 acceptance criterion): every tool failure (validation, PowerShell error, timeout) is returned as a tool result with `isError = true`, a clear message and the hint, never a protocol error and never a server crash. Because the SDK masks non-`McpException` messages and rethrows `McpProtocolException` as a JSON-RPC error, tools return the error result explicitly,
 - client API for the smoke test (connecting to a stdio server and calling `tools/list` / `tools/call`).
 
 Also verify and record:
-- `ModelContextProtocol` 2.4.0 target frameworks / compatibility with `net11.0` and `net10.0`;
-- whether PowerShell 7.7 is GA (PowerShell lifecycle page). Minimum supported PowerShell 7 = **7.6**.
+- `ModelContextProtocol` 2.4.1 target frameworks / compatibility with `net11.0` and `net10.0`;
+- whether PowerShell 7.7 is GA (PowerShell lifecycle page; result: preview only). Minimum supported PowerShell 7 = **7.6**.
 
-If any name differs, use the verified 2.4.0 API and note the difference. Do not guess.
+If any name differs, use the verified 2.4.1 API and note the difference. Do not guess.
 
 ### 7.3 Program.cs
 
@@ -436,7 +436,7 @@ Triggers: `push` to `main` and `feature/**`, `pull_request`, `workflow_dispatch`
 | Job | Steps |
 |---|---|
 | `powershell-static` | Parse all `.ps1/.psm1/.psd1` under `src/` and `tests/` with the PowerShell parser on 5.1 **and** 7; assert UTF-8 BOM; PSScriptAnalyzer on `src/BcDockyard` (errors fail, warnings annotated; exclude `PSAvoidUsingWriteHost` only if used). |
-| `pester` (matrix: `powershell` = 5.1, `pwsh` = runner's PowerShell 7; fail the job if `pwsh` < 7.6) | Install Pester ≥ 5.5 (`-SkipPublisherCheck`); run `tests/BcDockyard.Tests` excluding the contract file; JUnit results uploaded. |
+| `pester` (matrix: `powershell` = 5.1, `pwsh` = PowerShell 7.6.x installed explicitly by `.github/actions/setup-pwsh76`; fail the job if `pwsh` < 7.6 or a preview; the same setup applies to every `pwsh` job) | Install Pester ≥ 5.5 (`-SkipPublisherCheck`); run `tests/BcDockyard.Tests` excluding the contract file; JUnit results uploaded. |
 | `contract` (matrix: `powershell`, `pwsh`) | Install Pester + BcContainerHelper; run the contract tests in both hosts. |
 | `dotnet` (matrix: `net11.0`, `net10.0`) | `actions/setup-dotnet@v5` installing both `11.0.x` and `10.0.x` (multi-line `dotnet-version`); `dotnet restore`, `dotnet build -c Release` (warnings as errors), `dotnet test -c Release -f <tfm>` (includes smoke tests); `dotnet publish -f <tfm>` and verify the `ps\` folder is present in output. |
 
@@ -448,10 +448,10 @@ Each phase ends with green local tests and green CI.
 
 | Phase | Deliverables | Acceptance criteria |
 |---|---|---|
-| **0. Setup & verification** | Repo skeleton (§3), `global.json`, `.gitattributes`, `.editorconfig`, `Directory.Build.props` (`TargetFrameworks` net11.0;net10.0), solution, empty projects, CI skeleton; `docs/decisions.md` with verified SDK 2.4.0 API names, net11/net10 compatibility and PowerShell 7.6/7.7 status (§7.2). | CI runs on both target frameworks (empty test suites pass); decisions documented with links. |
+| **0. Setup & verification** | Repo skeleton (§3), `global.json`, `.gitattributes`, `.editorconfig`, `Directory.Build.props` (`TargetFrameworks` net11.0;net10.0), solution, empty projects, CI skeleton; `docs/decisions.md` with verified SDK 2.4.1 API names, net11/net10 compatibility and PowerShell 7.6/7.7 status (§7.2). | CI runs on both target frameworks (empty test suites pass); decisions documented with links. |
 | **1. PowerShell module** | `BcDockyard` functions + helpers (§6.1–6.3) ported from the reference. | Pester unit tests green on 5.1 and 7; PSScriptAnalyzer clean of errors; contract tests green. |
 | **2. Runner** | `Invoke-BcDockyardOperation.ps1` (§6.4). | Runner tests green; manual run with stdin JSON works. |
-| **3. Server core** | Program, options, validator, PowerShellHostResolver, PowerShellRunner (with fallback policy), ContainerLocks, JobManager. | xUnit tests for these green on net11.0 and net10.0. |
+| **3. Server core** | Program, options, validator, PowerShellHostResolver, PowerShellRunner (with fallback policy), ContainerLocks, JobManager. | xUnit tests for these green on net11.0 and net10.0. Every tool failure (validation, PowerShell error, timeout) surfaces as a tool result with `isError = true`, message and hint, proven by the stdio smoke test. |
 | **4. Read-only tools** | Tools from §5.1. | Smoke test lists them with correct annotations; manual check on a real container (if available). |
 | **5. Job tools** | Tools from §5.2 + `get_job_status`, `list_jobs`. | Smoke test asserts the full 14-tool set and excluded names; job tests green. |
 | **6. Docs & release** | `README.md` (what, prerequisites, install, register via Copilot CLI, tool list, safety model, PowerShell/.NET fallback behaviour, limitations), `docs/configuration.md`, `docs/tools.md`, `docs/testing-checklist.md`; publish instructions. | Docs match behaviour; checklist executed or explicitly marked pending. |
