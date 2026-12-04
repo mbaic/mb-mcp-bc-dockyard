@@ -28,8 +28,8 @@ public class ContainerSelectionServiceTests
         return (new ContainerSelectionService(store), snapshot, new List<int>());
     }
 
-    private static Func<CancellationToken, Task<IReadOnlyList<string>>> Live(params string[] names) =>
-        _ => Task.FromResult<IReadOnlyList<string>>(names.Length == 0 ? new[] { "bcdev", "bctest", "bcprod" } : names);
+    private static Func<CancellationToken, Task<IReadOnlyList<string>?>> Live(params string[] names) =>
+        _ => Task.FromResult<IReadOnlyList<string>?>(names.Length == 0 ? new[] { "bcdev", "bctest", "bcprod" } : names);
 
     [Fact]
     public async Task Without_elicitation_the_userChoice_guard_decides()
@@ -80,7 +80,7 @@ public class ContainerSelectionServiceTests
         var prompter = new FakePrompter { Answer = (_, _, _) => PromptResult.Declined };
         var listed = false;
 
-        var result = await service.ResolveAsync(prompter, false, snapshot.SelectionId, "bcdev", null, false, null, _ => { listed = true; return Task.FromResult<IReadOnlyList<string>>(new[] { "bcdev" }); }, default);
+        var result = await service.ResolveAsync(prompter, false, snapshot.SelectionId, "bcdev", null, false, null, _ => { listed = true; return Task.FromResult<IReadOnlyList<string>?>(new[] { "bcdev" }); }, default);
 
         Assert.Equal(SelectionKind.Cancelled, result.Kind);
         Assert.Null(result.Selection);
@@ -147,6 +147,16 @@ public class ContainerSelectionServiceTests
     }
 
     [Fact]
+    public async Task An_unknown_live_list_skips_the_early_check()
+    {
+        var (service, snapshot, _) = Create();
+
+        var result = await service.ResolveAsync(new NoPrompter(), false, snapshot.SelectionId, "bcdev", null, false, "1", _ => Task.FromResult<IReadOnlyList<string>?>(null), default);
+
+        Assert.Equal(SelectionKind.Resolved, result.Kind);
+    }
+
+    [Fact]
     public async Task All_is_resolved_from_the_snapshot_and_reported()
     {
         var (service, snapshot, _) = Create();
@@ -164,7 +174,7 @@ public class ContainerSelectionServiceTests
         var prompter = new FakePrompter();
         var listed = false;
 
-        var result = await service.ResolveAsync(prompter, false, "expired-or-unknown", "bcdev", null, false, null, _ => { listed = true; return Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>()); }, default);
+        var result = await service.ResolveAsync(prompter, false, "expired-or-unknown", "bcdev", null, false, null, _ => { listed = true; return Task.FromResult<IReadOnlyList<string>?>(Array.Empty<string>()); }, default);
 
         Assert.Equal(SelectionKind.Invalid, result.Kind);
         Assert.Empty(prompter.Asked);

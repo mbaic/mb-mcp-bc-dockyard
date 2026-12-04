@@ -5,11 +5,16 @@ namespace BcDockyard.Mcp.Tests.Support;
 /// <summary>Starts the real server (BcDockyard.Mcp.dll) as a child process over stdio, with the fake runner as the "module".</summary>
 public sealed class ServerHarness : IAsyncDisposable
 {
-    private ServerHarness(McpClient client, List<string> stderr)
+    private ServerHarness(McpClient client, List<string> stderr, IReadOnlyDictionary<string, string?> environment)
     {
         Client = client;
         StdErr = stderr;
+        EnvironmentUsed = environment;
     }
+
+    public IReadOnlyDictionary<string, string?> EnvironmentUsed { get; }
+
+    public string DataPath => EnvironmentUsed["BCDOCKYARD_DATA_PATH"]!;
 
     public McpClient Client { get; }
 
@@ -32,6 +37,7 @@ public sealed class ServerHarness : IAsyncDisposable
         {
             ["BCDOCKYARD_MODULE_PATH"] = TestPaths.FakeModule,
             ["BCDOCKYARD_DATA_PATH"] = TestPaths.NewTempDirectory(),
+            ["BCDOCKYARD_DOCKER_PATH"] = Path.Combine(Path.GetTempPath(), "bcd-no-docker", "docker.exe"),
             ["BCDOCKYARD_POWERSHELL"] = "pwsh",
             ["BCDOCKYARD_PWSH_PATH"] = TestPaths.Pwsh,
             ["BCDOCKYARD_LOG_LEVEL"] = "Debug",
@@ -45,12 +51,13 @@ public sealed class ServerHarness : IAsyncDisposable
     public static async Task<ServerHarness> StartAsync(string scenario, Action<Dictionary<string, string?>>? configure = null, McpClientOptions? clientOptions = null)
     {
         var stderr = new List<string>();
+        var env = Environment(scenario, configure);
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
             Name = "bc-dockyard-test",
             Command = "dotnet",
             Arguments = new[] { ServerDll },
-            EnvironmentVariables = Environment(scenario, configure),
+            EnvironmentVariables = env,
             StandardErrorLines = line =>
             {
                 lock (stderr)
@@ -61,7 +68,7 @@ public sealed class ServerHarness : IAsyncDisposable
         });
 
         var client = await McpClient.CreateAsync(transport, clientOptions);
-        return new ServerHarness(client, stderr);
+        return new ServerHarness(client, stderr, env);
     }
 
     public ValueTask DisposeAsync() => Client.DisposeAsync();

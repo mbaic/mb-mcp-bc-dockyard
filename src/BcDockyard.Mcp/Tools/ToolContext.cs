@@ -16,25 +16,17 @@ namespace BcDockyard.Mcp.Tools;
 /// </summary>
 public sealed class ToolContext
 {
-    private sealed class ListFailedException : Exception
-    {
-        public ListFailedException(PowerShellResult result) : base(result.ErrorMessage)
-        {
-            Result = result;
-        }
-
-        public PowerShellResult Result { get; }
-    }
-
     private readonly ServerOptions _options;
     private readonly IPowerShellRunner _runner;
     private readonly ContainerSelectionService _selection;
+    private readonly IContainerLister _lister;
 
-    public ToolContext(ServerOptions options, IPowerShellRunner runner, ContainerSelectionService selection)
+    public ToolContext(ServerOptions options, IPowerShellRunner runner, ContainerSelectionService selection, IContainerLister lister)
     {
         _options = options;
         _runner = runner;
         _selection = selection;
+        _lister = lister;
     }
 
     public ServerOptions Options => _options;
@@ -64,6 +56,17 @@ public sealed class ToolContext
         return check.IsValid ? null : ToolResults.Error(check.Error!);
     }
 
+    /// <summary>Outcome of the selection step: either a result to return as is, or the resolved containers.</summary>
+    public sealed record Resolution(CallToolResult? Failure, ContainerSelection? Selection);
+
+    /// <summary>The mandatory container selection (plan section 5.6) for a multi tool (<c>containers</c> / <c>all</c>).</summary>
+    public Task<Resolution> ResolveMultiAsync(McpServer server, string? selectionId, IReadOnlyList<string>? containers, bool all, string? userChoice, CancellationToken ct) =>
+        ResolveAsync(PrompterFor(server), multi: true, selectionId, null, containers, all, userChoice, ct);
+
+    /// <summary>The mandatory container selection for a single tool (<c>container</c>).</summary>
+    public Task<Resolution> ResolveSingleAsync(McpServer server, string? selectionId, string? container, string? userChoice, CancellationToken ct) =>
+        ResolveAsync(PrompterFor(server), multi: false, selectionId, container, null, false, userChoice, ct);
+
     /// <summary>Tools that take <c>containers</c> / <c>all</c>. Results are per container (plan section 5.6.8).</summary>
     public Task<CallToolResult> RunMultiAsync(
         McpServer server,
@@ -74,7 +77,19 @@ public sealed class ToolContext
         string? userChoice,
         Func<string, Dictionary<string, object?>> parametersFor,
         CancellationToken cancellationToken) =>
-        RunAsync(server, operation, multi: true, selectionId, null, containers, all, userChoice, parametersFor, cancellationToken);
+        RunMultiAsync(PrompterFor(server), operation, selectionId, containers, all, userChoice, parametersFor, cancellationToken);
+
+    /// <summary>Same, with an explicit prompter (tests use a fake client).</summary>
+    public Task<CallToolResult> RunMultiAsync(
+        IUserChoicePrompter prompter,
+        string operation,
+        string? selectionId,
+        IReadOnlyList<string>? containers,
+        bool all,
+        string? userChoice,
+        Func<string, Dictionary<string, object?>> parametersFor,
+        CancellationToken cancellationToken) =>
+        RunAsync(prompter, operation, multi: true, selectionId, null, containers, all, userChoice, parametersFor, cancellationToken);
 
     /// <summary>Tools that take exactly one <c>container</c>.</summary>
     public Task<CallToolResult> RunSingleAsync(
@@ -85,10 +100,35 @@ public sealed class ToolContext
         string? userChoice,
         Func<string, Dictionary<string, object?>> parametersFor,
         CancellationToken cancellationToken) =>
-        RunAsync(server, operation, multi: false, selectionId, container, null, false, userChoice, parametersFor, cancellationToken);
+        RunAsync(PrompterFor(server), operation, multi: false, selectionId, container, null, false, userChoice, parametersFor, cancellationToken);
+
+    private static IUserChoicePrompter PrompterFor(McpServer server)
+    {
+        IUserChoicePrompter prompter = new McpElicitationPrompter(server);
+        return prompter.IsAvailable ? prompter : new NoPrompter();
+    }
+
+    private async Task<Resolution> ResolveAsync(
+        IUserChoicePrompter prompter,
+        bool multi,
+        string? selectionId,
+        string? container,
+        IReadOnlyList<string>? containers,
+        bool all,
+        string? userChoice,
+        CancellationToken ct)
+    {
+        var outcome = await _selection.ResolveAsync(prompter, multi, selectionId, container, containers, all, userChoice, _lister.ListNamesAsync, ct).ConfigureAwait(false);
+        return outcome.Kind switch
+        {
+            SelectionKind.Invalid => new Resolution(ToolResults.Error(outcome.Error!), null),
+            SelectionKind.Cancelled => new Resolution(ToolResults.Ok(new JsonObject { ["cancelled"] = true, ["message"] = outcome.Error }), null),
+            _ => new Resolution(null, outcome.Selection),
+        };
+    }
 
     private async Task<CallToolResult> RunAsync(
-        McpServer server,
+        IUserChoicePrompter prompter,
         string operation,
         bool multi,
         string? selectionId,
@@ -99,31 +139,13 @@ public sealed class ToolContext
         Func<string, Dictionary<string, object?>> parametersFor,
         CancellationToken ct)
     {
-        IUserChoicePrompter prompter = new McpElicitationPrompter(server);
-        if (!prompter.IsAvailable)
+        var resolution = await ResolveAsync(prompter, multi, selectionId, container, containers, all, userChoice, ct).ConfigureAwait(false);
+        if (resolution.Failure is not null)
         {
-            prompter = new NoPrompter();
+            return resolution.Failure;
         }
 
-        SelectionOutcome outcome;
-        try
-        {
-            outcome = await _selection.ResolveAsync(prompter, multi, selectionId, container, containers, all, userChoice, ListExistingAsync, ct).ConfigureAwait(false);
-        }
-        catch (ListFailedException ex)
-        {
-            return ToolResults.FromFailure(ex.Result);
-        }
-
-        switch (outcome.Kind)
-        {
-            case SelectionKind.Invalid:
-                return ToolResults.Error(outcome.Error!);
-            case SelectionKind.Cancelled:
-                return ToolResults.Ok(new JsonObject { ["cancelled"] = true, ["message"] = outcome.Error });
-        }
-
-        var selection = outcome.Selection!;
+        var selection = resolution.Selection!;
         var runs = await Task.WhenAll(selection.Containers.Select(async name =>
         {
             var result = await _runner.RunAsync(operation, parametersFor(name), isReadOnly: true, _options.Timeout, ct).ConfigureAwait(false);
@@ -167,28 +189,5 @@ public sealed class ToolContext
         }
 
         return built;
-    }
-
-    private async Task<IReadOnlyList<string>> ListExistingAsync(CancellationToken ct)
-    {
-        var result = await _runner.RunAsync("list_containers", new Dictionary<string, object?>(), isReadOnly: true, _options.Timeout, ct).ConfigureAwait(false);
-        if (!result.Ok)
-        {
-            throw new ListFailedException(result);
-        }
-
-        var names = new List<string>();
-        if (result.Data is { ValueKind: JsonValueKind.Array } array)
-        {
-            foreach (var item in array.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String)
-                {
-                    names.Add(name.GetString()!);
-                }
-            }
-        }
-
-        return names;
     }
 }

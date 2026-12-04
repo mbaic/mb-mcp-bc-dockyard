@@ -25,6 +25,8 @@ public static class TestPaths
         {
             ["BCDOCKYARD_MODULE_PATH"] = FakeModule,
             ["BCDOCKYARD_DATA_PATH"] = dataPath ?? NewTempDirectory(),
+            // Tests never talk to a real docker: the early container check is skipped and the (fake) runner decides.
+            ["BCDOCKYARD_DOCKER_PATH"] = Path.Combine(Path.GetTempPath(), "bcd-no-docker", "docker.exe"),
         };
         configure?.Invoke(variables);
         return ServerOptions.Load(name => variables.TryGetValue(name, out var v) ? v : null, AppContext.BaseDirectory, Path.GetTempPath());

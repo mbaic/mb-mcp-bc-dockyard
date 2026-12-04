@@ -65,24 +65,33 @@ public class McpServerSmokeTests
             Assert.False(a.OpenWorldHint); // OpenWorld = false everywhere (plan section 5)
         }
 
-        // Phase 4: list_containers plus the five read-only container tools; each annotation checked explicitly.
-        var expected = new Dictionary<string, (bool Idempotent, string Rule)>
+        // Phase 5: ten tools. Annotations are asserted per tool: (readOnly, destructive, idempotent), openWorld is false everywhere.
+        var expected = new Dictionary<string, (bool ReadOnly, bool Destructive, bool Idempotent)>
         {
-            ["list_containers"] = (false, "selectionId"), // each call creates a new snapshot
-            ["get_container_status"] = (true, "never choose for the user"),
-            ["get_container_logs"] = (true, "never choose for the user"),
-            ["get_event_log_errors"] = (true, "never choose for the user"),
-            ["get_api_access_info"] = (true, "never choose for the user"),
-            ["list_apps"] = (true, "never choose for the user"),
+            ["list_containers"] = (true, false, false), // each call creates a new snapshot
+            ["get_container_status"] = (true, false, true),
+            ["get_container_logs"] = (true, false, true),
+            ["get_event_log_errors"] = (true, false, true),
+            ["get_api_access_info"] = (true, false, true),
+            ["list_apps"] = (true, false, true),
+            ["restart_container"] = (false, true, false),
+            ["stop_container"] = (false, true, true),
+            ["get_job_status"] = (true, false, true),
+            ["list_jobs"] = (true, false, true),
         };
         Assert.Equal(expected.Keys.OrderBy(k => k), tools.Select(t => t.Name).OrderBy(k => k));
         foreach (var tool in tools)
         {
             var a = tool.ProtocolTool.Annotations!;
-            Assert.True(a.ReadOnlyHint);
-            Assert.False(a.DestructiveHint);
-            Assert.Equal(expected[tool.Name].Idempotent, a.IdempotentHint);
-            Assert.Contains(expected[tool.Name].Rule, tool.Description);
+            var (readOnly, destructive, idempotent) = expected[tool.Name];
+            Assert.Equal(readOnly, a.ReadOnlyHint);
+            Assert.Equal(destructive, a.DestructiveHint);
+            Assert.Equal(idempotent, a.IdempotentHint);
+            Assert.False(a.OpenWorldHint);
+            if (tool.Name is not ("get_job_status" or "list_jobs" or "list_containers"))
+            {
+                Assert.Contains("never choose for the user", tool.Description);
+            }
         }
     }
 

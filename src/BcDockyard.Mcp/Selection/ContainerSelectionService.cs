@@ -59,7 +59,8 @@ public sealed class ContainerSelectionService
         _store = store;
     }
 
-    /// <param name="listExisting">Live container names (called once, only after the other checks passed).</param>
+    /// <param name="listExisting">Live container names (called once, only after the other checks passed); null when unknown, then the
+    /// check is skipped and the module's own container assertion decides.</param>
     public async Task<SelectionOutcome> ResolveAsync(
         IUserChoicePrompter prompter,
         bool multi,
@@ -68,7 +69,7 @@ public sealed class ContainerSelectionService
         IReadOnlyList<string>? containers,
         bool all,
         string? userChoice,
-        Func<CancellationToken, Task<IReadOnlyList<string>>> listExisting,
+        Func<CancellationToken, Task<IReadOnlyList<string>?>> listExisting,
         CancellationToken cancellationToken)
     {
         var useElicitation = prompter.IsAvailable;
@@ -119,6 +120,11 @@ public sealed class ContainerSelectionService
         }
 
         var existing = await listExisting(cancellationToken).ConfigureAwait(false);
+        if (existing is null)
+        {
+            return new SelectionOutcome(SelectionKind.Resolved, selection, null);
+        }
+
         var exist = InputValidator.EnsureStillExist(selection!.Containers, existing);
         return exist.IsValid ? new SelectionOutcome(SelectionKind.Resolved, selection, null) : SelectionOutcome.Invalid(exist.Error!);
     }

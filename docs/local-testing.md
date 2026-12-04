@@ -1,6 +1,6 @@
 # Testing a build on your machine
 
-How to install a CI-built `bc-dockyard` package locally, register it with Copilot and try the tools. Status: the read-only tools exist (Phase 4); `restart_container`, `stop_container` and the job tools arrive with Phase 5, the app tools with Phase 6.
+How to install a CI-built `bc-dockyard` package locally, register it with Copilot and try the tools. Status: the read-only tools (Phase 4) and `restart_container`, `stop_container`, `get_job_status`, `list_jobs` (Phase 5) exist, the app tools arrive with Phase 6. Optional: `BCDOCKYARD_DOCKER_PATH` (absolute path to docker.exe) if docker is not on `PATH`; without docker the early container check is skipped.
 
 ## Prerequisites
 

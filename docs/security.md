@@ -59,6 +59,13 @@ Everything that comes back from a container (logs, event messages, app names, fi
 
 Not yet covered (later phases): path validation of `folderPath` beyond the PowerShell side (phase 6), the other 13 tools.
 
+## Controls in place now (Phase 5, state-changing tools)
+
+- `restart_container` and `stop_container` require server-enforced selection (snapshot plus the user's verbatim choice, or elicitation); an unknown container is rejected early by a direct `docker ps` (no shell, ArgumentList) and again by the module.
+- All-or-nothing container locks prevent overlapping jobs; at most the configured number of jobs run at once; rate limit applies to every call.
+- Every job writes audit entries at start and finish; the job does not start if the audit log cannot be written (fails closed).
+- Job timeout and server shutdown cancel the job and kill the child process tree; shutdown waits for the kills before exiting.
+
 ## Controls in place now (Phase 0.5)
 
 - All GitHub Actions are pinned to full commit SHAs (version in a comment); Dependabot keeps them current.

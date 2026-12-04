@@ -38,6 +38,9 @@ public sealed class ServerOptions
 
     public string DefaultTenant { get; init; } = "default";
 
+    /// <summary>Docker executable for the early container-existence check (default "docker" from PATH).</summary>
+    public string DockerPath { get; init; } = "docker";
+
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(120);
 
     public TimeSpan JobTimeout { get; init; } = TimeSpan.FromSeconds(1800);
@@ -121,6 +124,12 @@ public sealed class ServerOptions
             errors.Add($"BCDOCKYARD_PWSH_PATH '{pwshPath}' must be the absolute path of an existing pwsh executable.");
         }
 
+        var dockerPath = Get("BCDOCKYARD_DOCKER_PATH") ?? "docker";
+        if (dockerPath != "docker" && !Path.IsPathRooted(dockerPath))
+        {
+            errors.Add("BCDOCKYARD_DOCKER_PATH must be an absolute path (or unset to use docker from PATH).");
+        }
+
         var dataPath = Get("BCDOCKYARD_DATA_PATH") ?? Path.Combine(localAppData, FolderName);
         if (!Path.IsPathRooted(dataPath))
         {
@@ -138,6 +147,7 @@ public sealed class ServerOptions
             PwshPath = pwshPath,
             ModulePath = modulePath,
             DefaultTenant = tenant,
+            DockerPath = dockerPath,
             Timeout = TimeSpan.FromSeconds(timeout),
             JobTimeout = TimeSpan.FromSeconds(jobTimeout),
             MaxParallel = maxParallel,

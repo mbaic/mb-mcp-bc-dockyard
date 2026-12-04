@@ -13,11 +13,13 @@ public sealed class StartupService : IHostedService
 {
     private readonly PowerShellHostSource _hosts;
     private readonly AuditLog _audit;
+    private readonly Jobs.JobManager _jobs;
 
-    public StartupService(PowerShellHostSource hosts, AuditLog audit)
+    public StartupService(PowerShellHostSource hosts, AuditLog audit, Jobs.JobManager jobs)
     {
         _hosts = hosts;
         _audit = audit;
+        _jobs = jobs;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -35,5 +37,6 @@ public sealed class StartupService : IHostedService
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    /// <summary>Running jobs are cancelled and their child processes killed before the host exits (plan section 13).</summary>
+    public Task StopAsync(CancellationToken cancellationToken) => _jobs.CancelAllAndWaitAsync(TimeSpan.FromSeconds(10));
 }

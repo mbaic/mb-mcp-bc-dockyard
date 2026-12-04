@@ -207,6 +207,26 @@ public sealed class JobManager : IDisposable
         }
     }
 
+    /// <summary>Cancels every running job and waits (bounded) until the runner has killed their child processes.</summary>
+    public async Task CancelAllAndWaitAsync(TimeSpan grace)
+    {
+        CancelAll();
+        List<Task> tasks;
+        lock (_gate)
+        {
+            tasks = _jobs.Where(j => j.Task is not null).Select(j => j.Task!).ToList();
+        }
+
+        try
+        {
+            await Task.WhenAll(tasks).WaitAsync(grace).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            _logger.LogWarning("Running jobs did not finish within {Grace} of shutdown.", grace);
+        }
+    }
+
     public void Dispose()
     {
         _stopping?.Dispose();
