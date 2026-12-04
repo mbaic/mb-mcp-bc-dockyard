@@ -15,7 +15,7 @@ The server reuses the proven logic of `reference/Admin.Containers.AsMenu.ps1` (a
 | **.NET 11** is GA (2026-11-10, STS, support until 2028-11-14). **.NET 10** is LTS with the same end-of-support date. .NET 8/9 are out of support. | Target **.NET 11 first, .NET 10 as fallback** (multi-targeting). |
 | **PowerShell 7.6** is the current LTS (built on .NET 10, GA 2026-03-18). PowerShell 7.7 is still **preview** (verified in Phase 0). PowerShell **7.4 and 7.5** support ended 2026-11-10. **Windows PowerShell 5.1** ships with Windows. | Run BcContainerHelper in the **newest installed PowerShell 7 (≥ 7.6)**, with automatic fallback to **Windows PowerShell 5.1** (§7.6). |
 | With stdio, **stdout is reserved for JSON-RPC**; logs may go to stderr. BcContainerHelper prints heavily via `Write-Host`. | PowerShell must never share the server's stdout → run PowerShell as a **child process**. |
-| VS Code docs: *"Neither a tool selection nor a server's `readOnlyHint` annotation is a substitute for the applicable approval policy."* Copilot CLI does not guarantee annotation-based approval. | Annotations are hints only. **Safety comes from the tool set itself**: v1 exposes no destructive operations. |
+| VS Code docs: *"Neither a tool selection nor a server's `readOnlyHint` annotation is a substitute for the applicable approval policy."* Copilot CLI does not guarantee annotation-based approval. | Annotations are hints only. **Safety is enforced by the server**: fixed allowlist of operations, mandatory user container selection (§5.6) and preview → apply for uninstall/install (§5.4). The only state-changing tools are restart, stop, uninstall/unpublish and install/upgrade; none deletes app data. |
 | Copilot CLI MCP calls may time out on long silent operations (~5 min reported). | Long operations use an **async job pattern** (start → poll). |
 | BcContainerHelper supports PowerShell 7 but has known edge cases (e.g. BC 28 PSSession issue #4101, fixed for BC 29; SqlServer/NAVTools assembly conflicts). | Keep the 5.1 fallback, keep module code 5.1-compatible, and record which PowerShell ran each call. |
 | BcContainerHelper needs admin rights unless `Check-BcContainerHelperPermissions -Fix` was run once. MCP clients start servers non-elevated. | Detect access errors and return an actionable hint. |
@@ -23,7 +23,7 @@ The server reuses the proven logic of `reference/Admin.Containers.AsMenu.ps1` (a
 
 ### 1.2 Non-goals (v1)
 
-- Destructive operations only where listed in §5 (stop, restart, uninstall/unpublish apps, install/upgrade apps). Uninstall and install are only possible through the **preview → apply** pattern (§5.4). Everything in §5.5 is excluded.
+- State-changing operations only where listed in §5: restart (also starts a stopped container), stop, uninstall/unpublish apps, install/upgrade apps. Uninstall and install are only possible through the **preview → apply** pattern (§5.4). Everything in §5.5 is excluded.
 - Never delete app data (no `doNotSaveData`/`doNotSaveSchema` anywhere).
 - No credentials handling (no BC passwords, no live authenticated API calls).
 - No remote/HTTP transport, no cloud sessions (cloud sandboxes cannot reach local Docker).
@@ -37,7 +37,7 @@ The server reuses the proven logic of `reference/Admin.Containers.AsMenu.ps1` (a
 Copilot client (VS Code / CLI / Copilot app)
         │  stdio JSON-RPC (MCP)
         ▼
-BcDockyard.Mcp.exe  (.NET 11, fallback .NET 10; ModelContextProtocol 2.4.1)
+bc-dockyard (BcDockyard.Mcp; .NET tool + MCP server package; .NET 11, fallback .NET 10; ModelContextProtocol 2.4.1)
   ├─ Tools (14, validated inputs, typed results)
   ├─ JobManager (in-memory async jobs for long operations)
   ├─ Concurrency guard (global limit + per-container lock for state changes)
@@ -70,7 +70,8 @@ Key rules:
 │   │   ├── BcDockyard.psm1
 │   │   └── Invoke-BcDockyardOperation.ps1      # child-process entry point (runner)
 │   └── BcDockyard.Mcp/                      # C# MCP server
-│       ├── BcDockyard.Mcp.csproj
+│       ├── BcDockyard.Mcp.csproj                 # PackAsTool, ToolCommandName bc-dockyard, PackageType McpServer
+│       ├── .mcp/server.json                     # NuGet MCP server metadata (packed to /.mcp/)
 │       ├── Program.cs
 │       ├── Options/ServerOptions.cs
 │       ├── Validation/InputValidator.cs
@@ -91,7 +92,7 @@ Key rules:
 │           ├── DiagnosticsTools.cs          # event log, api info
 │           └── JobTools.cs                  # get_job_status, list_jobs
 ├── tests/
-│   ├── BcDockyard.Tests/              # Pester 5
+│   ├── BcDockyard.Tests/              # Pester ≥ 5.5 (pinned in .github/pins.psd1)
 │   │   ├── TestHelpers.ps1
 │   │   ├── BcDockyard.Tests.ps1
 │   │   ├── Runner.Tests.ps1
@@ -113,8 +114,21 @@ Key rules:
 │   ├── configuration.md                     # mcp-config.json, env vars, approvals
 │   ├── tools.md                             # tool reference (generated or hand-written)
 │   ├── testing-checklist.md                 # manual checks on a real machine
+│   ├── security.md                          # threat model, control map, repo settings (§13)
+│   ├── release-checklist.md                 # incl. "Before going public"
 │   └── decisions.md                         # verified SDK API notes, design decisions
-├── .github/workflows/ci.yml
+├── .github/
+│   ├── workflows/
+│   │   ├── ci.yml                           # static, pester, contract, dotnet, secret-scan (§10)
+│   │   ├── codeql.yml                       # gated by §10 GHAS condition
+│   │   ├── dependency-review.yml            # PRs, gated by §10 GHAS condition
+│   │   ├── contract-drift.yml               # weekly, latest BcContainerHelper, report only
+│   │   └── generate-lockfiles.yml           # manual/push: prints and uploads packages.lock.json
+│   ├── actions/setup-pwsh76/action.yml      # PowerShell 7.6.x install with SHA-256 check
+│   ├── scripts/                             # CI helper scripts
+│   └── dependabot.yml                       # NuGet + GitHub Actions, weekly
+├── SECURITY.md
+├── CHANGELOG.md
 ├── BcDockyard.slnx                          # .slnx solution format (decision Phase 0)
 ├── global.json                              # .NET 11 SDK, rollForward latestFeature
 ├── Directory.Build.props
@@ -314,7 +328,7 @@ param([Parameter(Mandatory)][string] $ResultPath)
 - `ModelContextProtocol` **2.4.1** (pin exact). Phase 0 confirmed availability; CI must prove it restores and runs on both `net11.0` and `net10.0`.
 - `Microsoft.Extensions.Hosting` (latest stable that supports both targets).
 - SDK: build with the **.NET 11 SDK** (`global.json` with `"rollForward": "latestFeature"`); it builds the `net10.0` target too.
-- Tests: `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, `FluentAssertions` (or plain asserts).
+- Tests: `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, plain xUnit asserts (FluentAssertions 8+ is commercially licensed and must not be added, §13.7).
 
 ### 7.2 Phase-0 verification (mandatory before coding)
 
@@ -345,7 +359,7 @@ If any name differs, use the verified 2.4.1 API and note the difference. Do not 
 |---|---|---|
 | `BCDOCKYARD_POWERSHELL` | `auto` | `auto` → newest PowerShell 7 ≥ 7.6, else Windows PowerShell 5.1, with the per-call fallback rules of §7.6. `pwsh` → PowerShell 7 only (no fallback). `powershell` → Windows PowerShell 5.1 only. Anything else → startup error. |
 | `BCDOCKYARD_PWSH_PATH` | (auto-detect) | Optional explicit path to `pwsh.exe`. |
-| `BCDOCKYARD_MODULE_PATH` | `<exe dir>\ps` | Folder containing `BcDockyard.psd1` and the runner. |
+| `BCDOCKYARD_MODULE_PATH` | `<AppContext.BaseDirectory>\ps` | Folder containing `BcDockyard.psd1` and the runner. |
 | `BCDOCKYARD_DEFAULT_TENANT` | `default` | Used when `tenant` is omitted. |
 | `BCDOCKYARD_TIMEOUT_SECONDS` | `120` | Synchronous tool timeout. |
 | `BCDOCKYARD_JOB_TIMEOUT_SECONDS` | `1800` | Job timeout. |
@@ -397,7 +411,7 @@ Multi-container state changes acquire the locks of **all** selected containers u
 
 - Multi-container jobs process containers sequentially and record `steps: [{ container, status, startedUtc, finishedUtc, result?, error?, hint? }]`; the job status is `succeeded` only if all steps succeeded, otherwise `failed` with per-step detail (`partiallySucceeded: true` when at least one step succeeded).
 - `JobInfo { string JobId; string Operation; IReadOnlyList<string> Containers; string Status ("running"|"succeeded"|"failed"|"timedOut"|"cancelled"); DateTimeOffset StartedUtc; DateTimeOffset? FinishedUtc; double ElapsedSeconds; JsonElement? Result; string? Error; string? Hint; IReadOnlyList<string> LogTail (last 20 lines) }`.
-- `StartJob(operation, container, parameters)`: validates, takes the container lock (released when the job ends), starts `Task.Run` with its own `CancellationTokenSource` (independent of the MCP request) and `BCDOCKYARD_JOB_TIMEOUT_SECONDS`.
+- `StartJob(operation, containers, parameters)` (one or several containers; §5.2 is authoritative): validates, takes the container lock (released when the job ends), starts `Task.Run` with its own `CancellationTokenSource` (independent of the MCP request) and `BCDOCKYARD_JOB_TIMEOUT_SECONDS`.
 - Keep at most 50 jobs; evict finished jobs older than 24 h. Jobs are in memory and lost when the server restarts (document this).
 - On server shutdown (`IHostApplicationLifetime.ApplicationStopping`): cancel running jobs, kill child processes.
 
@@ -413,7 +427,7 @@ Multi-container state changes acquire the locks of **all** selected containers u
 Each tool method:
 1. Validate input (InputValidator).
 2. Read-only: `await runner.RunAsync(...)` → on success return typed result / JSON; on failure throw the SDK's tool-error mechanism with `message + hint`.
-3. State-changing: `jobManager.StartJob(...)` → return `{ jobId, status, container, operation, pollWith: "get_job_status" }`. Apply tools first consume the plan (§7.9).
+3. State-changing: `jobManager.StartJob(...)` → return `{ jobId, status, containers[], operation, pollWith: "get_job_status" }` (apply tools: `container` and `planId` as in §5.3). Apply tools first consume the plan (§7.9).
 4. **Error contract (decision Phase 0):** every tool failure (validation, PowerShell error, timeout, rejected plan) comes back as a **tool result with `isError = true`**, a clear message and the `hint` when available. Never a protocol error, never a server crash, never a stack trace. If the SDK maps thrown exceptions differently, return the error result explicitly. Proven by the stdio smoke test (Phase 3 acceptance criterion).
 5. Cap any text payload at 64 KB with `truncated: true`.
 
@@ -427,25 +441,29 @@ Each tool method:
 
 ## 8. Configuration and distribution (docs/configuration.md)
 
-### 8.1 Build and install
+### 8.1 Package and install
 
-Primary (.NET 11):
-```powershell
-dotnet publish src/BcDockyard.Mcp -c Release -f net11.0 -r win-x64 --self-contained false -o C:\Tools\bc-dockyard
-```
-Fallback (.NET 10 runtime only):
-```powershell
-dotnet publish src/BcDockyard.Mcp -c Release -f net10.0 -r win-x64 --self-contained false -o C:\Tools\bc-dockyard
-```
-No-runtime option: add `--self-contained true` (larger output, no .NET runtime needed on the machine; recommended when the target runtime is uncertain).
+`BcDockyard.Mcp` is packaged as a **.NET tool that is also an MCP server package** (Microsoft guidance "MCP servers in NuGet packages", verified in Phase 0.5, `docs/decisions.md` D16):
+- csproj: `PackAsTool=true`, `ToolCommandName=bc-dockyard`, `PackageType` = `DotnetTool;McpServer`, `PackageReadmeFile`, and `.mcp/server.json` packed to `/.mcp/` (registry `nuget`, transport `stdio`). The PowerShell module (`src/BcDockyard/**`) is packed into the tool as `ps\` for both target frameworks (`net11.0;net10.0`, framework-dependent, RID-agnostic package; the SDK picks the most appropriate target framework on install).
+- Package id `BcDockyard.Mcp`, SemVer version (pre-1.0 until released). Where the package is published (NuGet.org or a private feed) is decided at release time (§11 Phase 7).
 
-The csproj copies `src/BcDockyard/**` to `ps\` in the output for both targets.
+**Standard install** (needs the .NET SDK 10 or 11; the tool lands in `%USERPROFILE%\.dotnet\tools`, which the SDK adds to the user's `PATH`):
+```powershell
+dotnet tool install -g BcDockyard.Mcp          # add --add-source <folder or feed> for a local/private package
+dotnet tool update -g BcDockyard.Mcp           # upgrade
+```
+Build the package from source: `dotnet pack src/BcDockyard.Mcp -c Release -o artifacts`.
+
+**Fallback without .NET SDK** (release zip, self-contained, no runtime needed): extract the release asset `bc-dockyard-win-x64.zip` to `%LOCALAPPDATA%\Programs\bc-dockyard`. The zip is produced with `dotnet publish src/BcDockyard.Mcp -c Release -f net11.0 -r win-x64 --self-contained true -o <dir>` (the `net10.0` build is the fallback if the .NET 11 SDK is not available to the build).
+
+**Where things live:** program files in the tool store (`%USERPROFILE%\.dotnet\tools\.store\...`) or `%LOCALAPPDATA%\Programs\bc-dockyard`; **data, logs and audit stay in `%LOCALAPPDATA%\bc-dockyard`** in both cases. The PowerShell module is found next to the server assembly (`AppContext.BaseDirectory\ps`).
 
 ### 8.2 Register once through Copilot CLI (serves VS Code, CLI and the Copilot app)
 
 ```powershell
-copilot mcp add bc-dockyard -- C:\Tools\bc-dockyard\BcDockyard.Mcp.exe
+copilot mcp add bc-dockyard -- bc-dockyard
 ```
+For the zip fallback register the executable path instead: `copilot mcp add bc-dockyard -- "$env:LOCALAPPDATA\Programs\bc-dockyard\BcDockyard.Mcp.exe"`.
 
 This writes `~/.copilot/mcp-config.json`, which all three clients read. Equivalent file content (use it to add `env` values):
 
@@ -454,7 +472,7 @@ This writes `~/.copilot/mcp-config.json`, which all three clients read. Equivale
   "mcpServers": {
     "bc-dockyard": {
       "type": "stdio",
-      "command": "C:\\Tools\\bc-dockyard\\BcDockyard.Mcp.exe",
+      "command": "bc-dockyard",
       "args": [],
       "env": { "BCDOCKYARD_POWERSHELL": "auto" },
       "tools": ["*"]
@@ -462,6 +480,8 @@ This writes `~/.copilot/mcp-config.json`, which all three clients read. Equivale
   }
 }
 ```
+
+If a client cannot resolve `bc-dockyard` (it was started before the `PATH` update, or it does not inherit the user `PATH`), restart it or use the absolute path of the shim in `%USERPROFILE%\.dotnet\tools\bc-dockyard.exe`.
 
 Do **not** use `.vscode/mcp.json` (deprecated for Copilot and not read by Copilot CLI). In VS Code the Copilot harness must be active (default in current versions).
 
@@ -474,7 +494,7 @@ Do **not** use `.vscode/mcp.json` (deprecated for Copilot and not read by Copilo
 
 ### 8.4 Prerequisites (document)
 
-Windows with Docker (Windows containers), BcContainerHelper 6.x, **PowerShell 7.6+ recommended** (Windows PowerShell 5.1 is the built-in fallback), **.NET 11 runtime** (or .NET 10 with the fallback build, or a self-contained build), Copilot CLI (for registration), and a one-time `Check-BcContainerHelperPermissions -Fix` (elevated) so the non-elevated server can use Docker and BcContainerHelper.
+Windows with Docker (Windows containers), BcContainerHelper 6.x, **PowerShell 7.6+ recommended** (Windows PowerShell 5.1 is the built-in fallback), the **.NET SDK 10 or 11** (for `dotnet tool install`; or the self-contained release zip, which needs neither SDK nor runtime), Copilot CLI (for registration), and a one-time `Check-BcContainerHelperPermissions -Fix` (elevated) so the non-elevated server can use Docker and BcContainerHelper.
 
 ---
 
@@ -524,7 +544,7 @@ Windows with Docker (Windows containers), BcContainerHelper 6.x, **PowerShell 7.
 Use a **throwaway container** for steps involving uninstall/install.
 
 On a Windows machine with at least one test container:
-1. Publish (§8.1), register (§8.2).
+1. Pack and install the tool (`dotnet pack`, `dotnet tool install -g BcDockyard.Mcp --add-source artifacts`), check `bc-dockyard` resolves on `PATH`, register (§8.2).
 2. Copilot CLI: `/mcp` shows `bc-dockyard` connected; ask "list my BC containers"; ask "show the status of bcdev" → the agent must still call `list_containers`, show the numbered list and ask (or the client shows the server's selection prompt); answer "2 and 3" → status for both; ask for apps, event log errors and API info of a named container; ask "logs of all containers".
 3. VS Code: agent mode tools picker lists `bc-dockyard` tools; repeat 2–3 prompts.
 4. Copilot app: Customize → MCP → Installed shows `bc-dockyard`; local session ("This computer"); repeat a prompt.
@@ -535,22 +555,27 @@ On a Windows machine with at least one test container:
 9. Non-elevated without permission fix → actionable hint returned.
 10. Startup log (stderr / client MCP output) shows the selected PowerShell host; results show `psHost`.
 11. `BCDOCKYARD_POWERSHELL=powershell` → repeat step 2 on 5.1. If PowerShell 7 is installed, `BCDOCKYARD_POWERSHELL=pwsh` → repeat step 2.
-12. Run the .NET 10 fallback build once (§8.1) and repeat step 2.
+12. On a machine with only the .NET 10 SDK, install the tool and repeat step 2 (checks target-framework selection); then try the self-contained zip fallback (§8.1) on a machine without .NET and repeat step 2.
 
 ---
 
-## 10. CI (.github/workflows/ci.yml)
+## 10. CI (.github/workflows)
 
-Triggers: `push` to `main` and `feature/**`, `pull_request`, `workflow_dispatch`. `permissions: contents: read`. All actions pinned to full commit SHAs (§13.7); `dotnet restore --locked-mode`. Concurrency group per ref with cancel-in-progress. All jobs `runs-on: windows-latest`, `actions/checkout@v5`.
+Triggers (`ci.yml`): `push` to `main` and `feature/**`, `pull_request`, `workflow_dispatch`. `permissions: contents: read` by default; elevated per job only where needed. **All actions are pinned to full commit SHAs** with the version in a comment (§13.7), Dependabot keeps them current; `actions/checkout` uses `persist-credentials: false`. No `pull_request_target`. PowerShell Gallery modules are pinned to exact versions in `.github/pins.psd1` (§13.7). Concurrency group per ref with cancel-in-progress. `dotnet restore --locked-mode` once the `packages.lock.json` files are committed. All jobs `runs-on: windows-latest` unless stated.
 
-| Job | Steps |
+**GHAS gate** for CodeQL, dependency review and any GitHub secret-scanning workflow: `if: github.event.repository.private == false || vars.ENABLE_GHAS == 'true'` (these need GitHub Advanced Security while the repository is private; they switch on automatically when it goes public).
+
+| Workflow / job | Steps |
 |---|---|
-| `powershell-static` | Parse all `.ps1/.psm1/.psd1` under `src/` and `tests/` with the PowerShell parser on 5.1 **and** 7; assert UTF-8 BOM; PSScriptAnalyzer on `src/BcDockyard` (errors fail, warnings annotated; exclude `PSAvoidUsingWriteHost` only if used). |
-| `pester` (matrix: `powershell` = 5.1, `pwsh` = **PowerShell 7.6 LTS installed explicitly** (latest 7.6.x patch); fail the job if `pwsh` < 7.6) | Install Pester ≥ 5.5 (`-SkipPublisherCheck`); run `tests/BcDockyard.Tests` excluding the contract file; JUnit results uploaded. |
-| `contract` (matrix: `powershell`, `pwsh` 7.6 installed explicitly) | Install Pester + BcContainerHelper; run the contract tests in both hosts. |
-| `codeql` | CodeQL for C# and GitHub Actions (push/PR to main, weekly schedule). |
-| `dependency-review` | On PRs: `actions/dependency-review-action` (fail on high/critical). |
-| `dotnet` (matrix: `net11.0`, `net10.0`) | `actions/setup-dotnet@v5` installing both `11.0.x` and `10.0.x` (multi-line `dotnet-version`); `dotnet restore`, `dotnet build -c Release` (warnings as errors), `dotnet test -c Release -f <tfm>` (includes smoke tests); `dotnet publish -f <tfm>` and verify the `ps\` folder is present in output. |
+| `ci.yml` / `secret-scan` | Full-history **gitleaks** scan (`fetch-depth: 0`), pinned version with SHA-256-verified download, fails on findings; always on (also while private). |
+| `ci.yml` / `powershell-static` | Parse all `.ps1/.psm1/.psd1` under `src/` and `tests/` with the PowerShell parser on 5.1 **and** 7; assert UTF-8 BOM; PSScriptAnalyzer (pinned) on `src/BcDockyard` (errors fail, warnings annotated; exclude `PSAvoidUsingWriteHost` only if used). |
+| `ci.yml` / `pester` (matrix: `powershell` = 5.1, `pwsh` = **PowerShell 7.6 LTS installed explicitly**, latest 7.6.x, installer verified against the release SHA-256; fail if `pwsh` < 7.6 or a preview) | Install pinned Pester (≥ 5.5); run `tests/BcDockyard.Tests` excluding the contract file; JUnit results uploaded. |
+| `ci.yml` / `contract` (matrix: `powershell`, `pwsh` 7.6 installed explicitly) | Install pinned Pester + pinned BcContainerHelper; run the contract tests in both hosts. |
+| `ci.yml` / `dotnet` (matrix: `net11.0`, `net10.0`) | `actions/setup-dotnet` installing both `11.0.x` and `10.0.x`; `dotnet restore --locked-mode`, `dotnet build -c Release` (warnings as errors, NuGet audit), `dotnet test -c Release -f <tfm>` (includes smoke tests); `dotnet publish -f <tfm> -r win-x64 --no-restore` and verify the `ps\` folder is present in output; `dotnet pack --no-restore` and verify the package: package types `DotnetTool` and `McpServer`, tool command `bc-dockyard`, `.mcp/server.json` (version equals the package version), README, and `ps\` inside `tools/<tfm>/any/` for both target frameworks. |
+| `codeql.yml` / `analyze` (C#, Actions) | CodeQL on push/PR to `main` and weekly; `security-events: write` for this job only; GHAS gate. |
+| `dependency-review.yml` | On PRs: `actions/dependency-review-action`, fail on high/critical; GHAS gate. |
+| `contract-drift.yml` | Weekly: contract tests against the **latest** BcContainerHelper in both hosts; **report only** (never blocks PRs). |
+| `generate-lockfiles.yml` | Manual (and on csproj/props changes on feature branches): generates `packages.lock.json` on Windows, prints them to the log and uploads them as an artifact; no write permission. The files are committed by hand; Dependabot keeps them updated. |
 
 ---
 
@@ -561,14 +586,14 @@ Each phase ends with green local tests and green CI.
 | Phase | Deliverables | Acceptance criteria |
 |---|---|---|
 | **0. Setup & verification** | Repo skeleton (§3), `global.json`, `.gitattributes`, `.editorconfig`, `Directory.Build.props` (`TargetFrameworks` net11.0;net10.0), `BcDockyard.slnx`, empty projects, CI skeleton; `docs/decisions.md` with verified SDK 2.4.1 API names, net11/net10 compatibility, PowerShell 7.6/7.7 status (§7.2) and the Phase 0 decisions. | CI runs on both target frameworks (empty test suites pass); decisions documented with links. |
-| **0.5 Hardening baseline** | §13.7 items that apply to an empty repo: SHA-pinned actions, lock files + locked-mode restore, NuGet audit, Dependabot, CodeQL + dependency review workflows, `SECURITY.md`, `CHANGELOG.md`, `docs/security.md` (threat model skeleton), documented repo settings (branch protection, secret scanning). | All CI jobs green incl. CodeQL; repo settings documented for the owner to switch on. |
+| **0.5 Hardening baseline** | §13.7 items that apply to an empty repo: SHA-pinned actions, pinned PowerShell Gallery modules and hash-verified downloads, NuGet lock files + locked-mode restore + NuGet audit, Dependabot, gitleaks full-history scan, CodeQL + dependency review workflows (GHAS-gated), weekly BcContainerHelper drift report, lock-file generator, `SECURITY.md`, `CHANGELOG.md`, `docs/security.md` (threat model skeleton incl. repo settings), `docs/release-checklist.md`; plan wording fixes. | All CI jobs green (CodeQL and dependency review skipped by the GHAS gate while private); repo settings documented for the owner to switch on. |
 | **1. PowerShell module** | `BcDockyard` functions + helpers (§6.1–6.3) ported from the reference. | Pester unit tests green on 5.1 and 7; PSScriptAnalyzer clean of errors; contract tests green. |
 | **2. Runner** | `Invoke-BcDockyardOperation.ps1` (§6.4). | Runner tests green; manual run with stdin JSON works. |
 | **3. Server core** | Program, options, validator, PowerShellHostResolver, PowerShellRunner (with fallback policy), ContainerLocks, JobManager, PlanStore, SelectionStore, Redactor, AuditLog, rate limiting; elicitation verified per client and recorded (§5.4, §5.6). | xUnit tests for these green on net11.0 and net10.0; stdio smoke test proves the error contract (§7.10 point 4). |
 | **4. Read-only tools** | `list_containers`, `get_container_status`, `get_container_logs`, `get_event_log_errors`, `get_api_access_info`, `list_apps`. | Smoke test lists them with correct annotations; manual check on a real container (if available). |
 | **5. Container job tools** | `restart_container`, `stop_container`, `get_job_status`, `list_jobs`. | Job and lock tests green; smoke test covers them. |
 | **6. App tools** | `preview_uninstall_apps`, `uninstall_apps`, `preview_install_apps`, `install_apps` with the preview → apply pattern (§5.4). | Plan, fingerprint and apply tests green; smoke test asserts the full 14-tool set, annotations and excluded names. |
-| **7. Docs & release** | `README.md` (what, prerequisites, install, register via Copilot CLI, tool list, safety model incl. preview → apply, PowerShell/.NET fallback behaviour, limitations), `docs/configuration.md`, `docs/tools.md`, `docs/testing-checklist.md`; publish instructions. | Docs match behaviour; checklist executed or explicitly marked pending. |
+| **7. Docs & release** | `README.md` (what, prerequisites, install, register via Copilot CLI, tool list, safety model incl. preview → apply, PowerShell/.NET fallback behaviour, limitations), `docs/configuration.md`, `docs/tools.md`, `docs/testing-checklist.md`, `docs/release-checklist.md` (incl. the "Before going public" section), `docs/security.md` completed; install and pack instructions (§8); release zip, SBOM and SHA-256 checksums for the nupkg and the zip. | Docs match behaviour; checklists executed or explicitly marked pending; every "Before going public" item done before the repository is made public. |
 
 ---
 
@@ -632,9 +657,13 @@ Applies to every phase. Follow the **latest MCP specification version supported 
 - Exact version pins; **NuGet lock files** (`RestorePackagesWithLockFile=true`, `--locked-mode` in CI); **NuGet audit** enabled with build failure on high/critical vulnerabilities (`NuGetAuditLevel=high`, `NuGetAuditMode=all`).
 - Test assertions: plain xUnit `Assert` (FluentAssertions 8+ is commercially licensed; do not add it or other licence-restricted packages). Licence check: only OSI-approved licences in dependencies.
 - GitHub Actions: pin every action to a **full commit SHA** (comment with the version); `permissions: contents: read` by default, elevated per job only if needed; no `pull_request_target`.
-- **Dependabot** for NuGet and GitHub Actions (weekly).
+- **Dependabot** for NuGet (including lock files) and GitHub Actions SHAs (weekly).
 - **CodeQL** (C# and GitHub Actions) on push/PR to main and weekly.
-- Secret scanning + push protection enabled on the repo (document as a repo setting to switch on).
+- **Secret scanning:** gitleaks over the full git history on every push/PR (pinned version, SHA-256-verified download, always on). GitHub secret scanning + push protection enabled on the repo (document as a repo setting; needs GHAS while private).
+- **GHAS-gated workflows** (CodeQL, dependency review, GitHub secret scanning): `if: github.event.repository.private == false || vars.ENABLE_GHAS == 'true'`; they switch on when the repo goes public. NuGet audit covers dependency vulnerabilities while private.
+- PowerShell Gallery modules used in CI (Pester, PSScriptAnalyzer, BcContainerHelper) pinned to exact versions; the PowerShell 7.6.x installer is verified against the official release SHA-256 file; a weekly report-only job tests the latest BcContainerHelper to detect drift.
+- Lock files are generated on Windows by a read-only workflow (artifact + log) and committed; Dependabot keeps them updated.
+- The repository stays private until `docs/release-checklist.md` → "Before going public" is complete.
 - Branch protection for `main`: PR required, all CI jobs required, no force push (document as a repo setting).
 - Release builds: deterministic (`ContinuousIntegrationBuild=true`), SBOM generated (CycloneDX or `Microsoft.Sbom.Tool`) and attached to the release; SHA-256 checksums published. Code signing optional (document how, not required for v1).
 - `SECURITY.md` (how to report vulnerabilities), `CHANGELOG.md`, SemVer versions.

@@ -1,0 +1,10 @@
+# Changelog
+
+All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/) and the format of [Keep a Changelog](https://keepachangelog.com/).
+
+## [Unreleased]
+
+### Added
+- Phase 0: repository skeleton, build configuration (net11.0 and net10.0), CI skeleton, verified decisions (`docs/decisions.md`).
+- Phase 0.5: hardening baseline: SHA-pinned GitHub Actions, pinned PowerShell Gallery modules, NuGet lock files with audit, Dependabot, gitleaks full-history scan, CodeQL and dependency review (enabled automatically when the repository is public or `ENABLE_GHAS` is set), weekly BcContainerHelper drift report, `SECURITY.md`, `docs/security.md`, `docs/release-checklist.md`.
+- Packaging as a .NET tool and NuGet MCP server package (`bc-dockyard` command, `.mcp/server.json`), verified in CI.

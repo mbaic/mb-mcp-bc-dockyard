@@ -1,5 +1,5 @@
 name: Set up PowerShell 7.6
-description: Installs the latest stable PowerShell 7.6.x (LTS) on a Windows runner and fails if the resulting pwsh is older than 7.6.
+description: Installs the latest stable PowerShell 7.6.x (LTS) on a Windows runner, verifies the installer against the release SHA-256 file, and fails if the resulting pwsh is older than 7.6.
 inputs:
   token:
     description: GitHub token used to look up the latest 7.6.x release (avoids anonymous rate limits).
@@ -13,6 +13,16 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
       run: |
         $ErrorActionPreference = 'Stop'
+        function Save-WithRetry([string] $Uri, [string] $OutFile) {
+          for ($attempt = 1; $attempt -le 4; $attempt++) {
+            try { Invoke-WebRequest -Uri $Uri -OutFile $OutFile; return }
+            catch {
+              if ($attempt -eq 4) { throw }
+              Write-Host "Download failed (attempt $attempt): $($_.Exception.Message). Retrying."
+              Start-Sleep -Seconds (5 * $attempt)
+            }
+          }
+        }
         $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'bc-dockyard-ci' }
         $releases = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/PowerShell/PowerShell/releases?per_page=100'
         $release = $releases |
@@ -22,8 +32,45 @@ runs:
         if (-not $release) { throw 'No stable PowerShell 7.6.x release found.' }
         $asset = $release.assets | Where-Object { $_.name -like '*-win-x64.msi' } | Select-Object -First 1
         if (-not $asset) { throw "No win-x64 MSI in release $($release.tag_name)." }
+        $hashAsset = $release.assets | Where-Object { $_.name -eq 'hashes.sha256' } | Select-Object -First 1
+        if (-not $hashAsset) { throw "No hashes.sha256 in release $($release.tag_name)." }
+
         $msi = Join-Path $env:RUNNER_TEMP $asset.name
-        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $msi
+        Save-WithRetry $asset.browser_download_url $msi
+        # The release's hashes.sha256 is UTF-16 LE with a BOM: decode from raw bytes.
+        $hashFile = Join-Path $env:RUNNER_TEMP 'hashes.sha256'
+        Save-WithRetry $hashAsset.browser_download_url $hashFile
+        $bytes = [System.IO.File]::ReadAllBytes($hashFile)
+        if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
+          $hashText = [System.Text.Encoding]::Unicode.GetString($bytes, 2, $bytes.Length - 2)
+        }
+        elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) {
+          $hashText = [System.Text.Encoding]::BigEndianUnicode.GetString($bytes, 2, $bytes.Length - 2)
+        }
+        elseif ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+          $hashText = [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
+        }
+        else {
+          $hashText = [System.Text.Encoding]::UTF8.GetString($bytes)
+        }
+        # Accept 'HASH  name', 'HASH *name', 'name HASH' and 'SHA256 (name) = HASH' layouts: the line that
+        # names the installer and carries exactly one 64-hex-digit token.
+        $expected = $null
+        foreach ($line in ($hashText -split "`r?`n")) {
+          if ($line.IndexOf($asset.name, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $m = [regex]::Matches($line, '(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])')
+            if ($m.Count -eq 1) { $expected = $m[0].Value; break }
+          }
+        }
+        if (-not $expected) {
+          Write-Host '--- hashes.sha256 (first 20 lines) ---'
+          ($hashText -split "`r?`n") | Select-Object -First 20 | ForEach-Object { Write-Host $_ }
+          throw "No SHA-256 entry for $($asset.name) in hashes.sha256."
+        }
+        $actual = (Get-FileHash -Path $msi -Algorithm SHA256).Hash
+        if ($actual -ne $expected.ToUpperInvariant()) { throw "SHA-256 mismatch for $($asset.name): expected $expected, got $actual." }
+        Write-Host "SHA-256 verified for $($asset.name)"
+
         $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'ADD_PATH=1' -Wait -PassThru
         if ($p.ExitCode -notin 0, 3010) { throw "msiexec failed with exit code $($p.ExitCode)." }
         Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\PowerShell\7'

@@ -14,6 +14,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  secret-scan:
+    name: secret-scan (gitleaks, full history)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks (pinned, SHA-256 verified)
+        shell: pwsh
+        run: ./.github/scripts/Invoke-Gitleaks.ps1
+
   powershell-static:
     name: powershell-static (${{ matrix.shell }})
     runs-on: windows-latest
@@ -25,7 +37,9 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Install PowerShell 7.6
         if: matrix.shell == 'pwsh'
         uses: ./.github/actions/setup-pwsh76
@@ -48,7 +62,9 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Install PowerShell 7.6
         if: matrix.shell == 'pwsh'
         uses: ./.github/actions/setup-pwsh76
@@ -56,7 +72,7 @@ jobs:
           token: ${{ github.token }}
       - name: Run unit and runner tests
         run: ./.github/scripts/Invoke-PesterSuite.ps1 -Suite unit -ResultPath "$env:RUNNER_TEMP/pester-${{ matrix.shell }}.xml"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         if: always()
         with:
           name: pester-${{ matrix.shell }}
@@ -73,17 +89,19 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Install PowerShell 7.6
         if: matrix.shell == 'pwsh'
         uses: ./.github/actions/setup-pwsh76
         with:
           token: ${{ github.token }}
-      - name: Install BcContainerHelper
-        run: Install-Module BcContainerHelper -Force -Scope CurrentUser -SkipPublisherCheck
+      - name: Install BcContainerHelper (pinned)
+        run: ./.github/scripts/Install-PinnedModule.ps1 -Name BcContainerHelper
       - name: Run contract tests
         run: ./.github/scripts/Invoke-PesterSuite.ps1 -Suite contract -ResultPath "$env:RUNNER_TEMP/contract-${{ matrix.shell }}.xml"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         if: always()
         with:
           name: contract-${{ matrix.shell }}
@@ -97,23 +115,32 @@ jobs:
       matrix:
         tfm: [net11.0, net10.0]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: |
             11.0.x
             10.0.x
       - run: dotnet --info
-      - run: dotnet restore
+      - run: dotnet restore --locked-mode
       - run: dotnet build -c Release --no-restore
       - run: dotnet test -c Release -f ${{ matrix.tfm }} --no-build
       - name: Publish and verify ps folder
         shell: pwsh
         run: |
-          dotnet publish src/BcDockyard.Mcp -c Release -f ${{ matrix.tfm }} -r win-x64 --self-contained false -o "$env:RUNNER_TEMP/publish-${{ matrix.tfm }}"
+          dotnet publish src/BcDockyard.Mcp -c Release -f ${{ matrix.tfm }} -r win-x64 --self-contained false --no-restore -o "$env:RUNNER_TEMP/publish-${{ matrix.tfm }}"
           if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
           $psDir = Join-Path "$env:RUNNER_TEMP/publish-${{ matrix.tfm }}" 'ps'
           foreach ($f in 'BcDockyard.psd1', 'BcDockyard.psm1', 'Invoke-BcDockyardOperation.ps1') {
             if (-not (Test-Path (Join-Path $psDir $f))) { throw "Missing ps\$f in publish output." }
           }
           Write-Host 'ps folder present in publish output.'
+      - name: Pack and verify the tool package
+        if: matrix.tfm == 'net11.0'
+        shell: pwsh
+        run: |
+          dotnet pack src/BcDockyard.Mcp -c Release --no-restore -o "$env:RUNNER_TEMP/packages"
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet pack failed.' }
+          ./.github/scripts/Test-ToolPackage.ps1 -PackageDir "$env:RUNNER_TEMP/packages"
