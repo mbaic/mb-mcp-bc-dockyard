@@ -29,13 +29,22 @@ runs:
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $msi
         $hashText = (Invoke-WebRequest -Uri $hashAsset.browser_download_url -UseBasicParsing).Content
         if ($hashText -is [byte[]]) { $hashText = [System.Text.Encoding]::UTF8.GetString($hashText) }
+        # Accept 'HASH  name', 'HASH *name', 'name HASH' and 'SHA256 (name) = HASH' layouts: the line that
+        # names the installer and carries exactly one 64-hex-digit token.
         $expected = $null
         foreach ($line in ($hashText -split "`r?`n")) {
-          if ($line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -eq $asset.name) { $expected = $Matches[1]; break }
+          if ($line.IndexOf($asset.name, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $m = [regex]::Matches($line, '(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])')
+            if ($m.Count -eq 1) { $expected = $m[0].Value; break }
+          }
         }
-        if (-not $expected) { throw "No SHA-256 entry for $($asset.name) in hashes.sha256." }
+        if (-not $expected) {
+          Write-Host '--- hashes.sha256 (first 20 lines) ---'
+          ($hashText -split "`r?`n") | Select-Object -First 20 | ForEach-Object { Write-Host $_ }
+          throw "No SHA-256 entry for $($asset.name) in hashes.sha256."
+        }
         $actual = (Get-FileHash -Path $msi -Algorithm SHA256).Hash
-        if ($actual -ne $expected) { throw "SHA-256 mismatch for $($asset.name): expected $expected, got $actual." }
+        if ($actual -ne $expected.ToUpperInvariant()) { throw "SHA-256 mismatch for $($asset.name): expected $expected, got $actual." }
         Write-Host "SHA-256 verified for $($asset.name)"
 
         $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'ADD_PATH=1' -Wait -PassThru
