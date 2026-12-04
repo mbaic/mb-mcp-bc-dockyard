@@ -14,6 +14,10 @@
         'Get-BcDockyardApp'
         'Restart-BcDockyardContainer'
         'Stop-BcDockyardContainer'
+        'Get-BcDockyardUninstallPlan'
+        'Invoke-BcDockyardUninstall'
+        'Get-BcDockyardInstallPlan'
+        'Invoke-BcDockyardInstall'
     )
     CmdletsToExport   = @()
     VariablesToExport = @()

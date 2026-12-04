@@ -26,6 +26,7 @@ Phase 0 verification was done from a cloud sandbox without a .NET SDK. Anything 
 | D17 | **No pull requests** from Phase 1 on. Work on a branch, wait for green CI, squash to one commit, fast-forward `main`. `main` protection = required CI status checks, no force pushes, no deletions. CI also triggers on `claude/**` branches. | Owner decision (2026-12-04). Plan §4, §10, §13.7, `docs/security.md` and the release checklist updated. |
 | D18 | Collection-returning module functions return **one array** (`, $array`) and callers never wrap function calls in `@(...)`. Plan §6.4 step 6 amended. | Owner rule: `@(f)` of a function that returns `,@()` yields a one-element array holding an empty array. Tests cover 0, 1 and n results. |
 | D19 | Module code never passes a common parameter (`-ErrorAction`, ...) to any BcContainerHelper command, and every docker call goes through `Invoke-BcDockyardDocker` (plain `docker`, local `'Continue'`, `$LASTEXITCODE`). The docker separator is `;` (not `\|`). | Owner rules. `;` is not special to `cmd.exe`, so the same calls work through the `docker.cmd` fake used in the tests. |
+| D20 | **Plan/apply design (Phase 1b).** Plans carry a SHA-256 fingerprint over ordinal-sorted canonical text lines (not JSON, which differs between 5.1 and 7 and the preview and apply may run on different hosts). Uninstall fingerprint: operation, container, tenant, unpublish flag, selected ids and every app in scope (selected apps plus everything that depends on them, recomputed from current state, so a newly installed dependent invalidates the plan). Install fingerprint: SHA-256 of every `.app` file, path, flags and the state of every affected app id. Apply re-validates the envelope (operation, container, tenant, not blocked), every action and every file path against the verified state before the first change. Apply stops at the first failure (rest `notRun`) and reports failures in the result (`ok = false`) instead of throwing. Stale-session retry applies to every app query. | Plan 5.4. Throwing is reserved for rejected plans. |
 
 ## ModelContextProtocol 2.4.1 API (verified names)
 
@@ -85,8 +86,15 @@ Sources: BcContainerHelper source on GitHub (`microsoft/navcontainerhelper`, `ma
 - `Restart-BcContainer -containerName -renewBindings -timeout` (default 1800 s) also starts a stopped container; `Stop-BcContainer -containerName`; `Remove-BcContainerSession -containerName -killPsSessionProcess`; `Get-BcContainerIpAddress -containerName -networkName`.
 - **Common parameters (measured by the contract job on BcContainerHelper 6.1.21, Windows PowerShell 5.1 and PowerShell 7.6, identical on both):** `Get-BcContainers` and `Get-BcContainerServerConfiguration` are plain functions (`CmdletBinding=False`) and do **not** accept `-ErrorAction`. `Get-BcContainerAppInfo`, `Invoke-ScriptInBcContainer`, `Get-BcContainerIpAddress`, `Restart-BcContainer`, `Stop-BcContainer` and `Remove-BcContainerSession` report `CmdletBinding=True` and do accept `-ErrorAction`. `Get-BcContainerAppInfo` and `Invoke-ScriptInBcContainer` have no `[CmdletBinding()]` in the source, but their `[Parameter]` attributes make PowerShell treat them as advanced functions. The module's rule is stricter than needed on purpose and is not relaxed: **no common parameter on any BcContainerHelper command**, enforced by a static unit test and by the contract tests.
 
+### Phase 1b commands (source on `main`, signatures checked by the contract job against 6.1.21)
+
+- `UnInstall-BcContainerApp -containerName -tenant -name -publisher -version [-doNotSaveData] [-doNotSaveSchema] [-Force]`: the module passes only `-Force` (never `-doNotSaveData`: app data is always kept; a unit test and a source rule enforce it). `UnPublish-BcContainerApp -containerName -tenant -name -publisher -version [-unInstall] [-doNotSaveData] [-doNotSaveSchema] [-force]`: called like the reference (no `-tenant`).
+- `Publish-BcContainerApp -containerName -appFile -tenant -skipVerification -sync -install -upgrade -ignoreIfAppExists`: as the reference; `-ignoreIfAppExists` only when that exact version is already published.
+- `Sort-AppFilesByDependencies -containerName -appFiles` returns the file paths in dependency order. `Get-AppJsonFromAppFile -appFile` returns the manifest (`id`, `name`, `publisher`, `version`, `dependencies`) via the AL tool.
+- Dependents are read from `Get-BcContainerAppInfo` output `Dependencies[].AppId` (the property BcContainerHelper's own dependency sorting reads); confirm on a real container (manual checklist).
+
 ## Not yet verified (later phases)
 
 - BcContainerHelper cmdlet parameters of the pinned version: stubs and usage are checked by the contract tests in CI (Phase 1a).
-- BcContainerHelper commands for uninstall/install (Phase 1b).
+- `Dependencies[].AppId` and `IsPublished` on a real container (manual checklist).
 - Copilot CLI `mcp add` output and `~/.copilot/mcp-config.json` layout: verified in Phase 6 against the published output.

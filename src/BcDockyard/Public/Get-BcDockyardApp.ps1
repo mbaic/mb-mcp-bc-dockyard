@@ -4,8 +4,7 @@
         Published apps of a container with tenant state, sorted by publisher, name, version.
     .DESCRIPTION
         -tenantSpecificProperties is required: without it IsInstalled is not populated.
-        Get-BcContainerAppInfo is not an advanced function, so no common parameter (-ErrorAction, ...)
-        may ever be passed to it.
+        No common parameter (-ErrorAction, ...) is ever passed to BcContainerHelper commands (module rule).
     .OUTPUTS
         One array (possibly empty) of { appId, name, publisher, version, isInstalled, isPublished, syncState }.
     #>
@@ -18,11 +17,7 @@
 
     $container = Assert-BcDockyardContainer -Name $Name -RequireRunning
     $n = $container.Name
-    $t = $Tenant
-
-    $apps = Invoke-BcDockyardWithSessionRetry -Name $n -Query {
-        Get-BcContainerAppInfo -containerName $n -tenant $t -tenantSpecificProperties
-    }
+    $apps = Get-BcDockyardAppList -Name $n -Tenant $Tenant
 
     $items = New-Object System.Collections.Generic.List[object]
     foreach ($a in $apps) {

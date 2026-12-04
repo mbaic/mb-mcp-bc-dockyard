@@ -12,13 +12,14 @@ Describe 'BcDockyard module surface' {
         { Test-ModuleManifest -Path (Join-Path $script:ModuleRoot 'BcDockyard.psd1') -ErrorAction Stop } | Should -Not -Throw
     }
 
-    It 'exports exactly the Phase 1a functions' {
+    It 'exports exactly the Phase 1 functions' {
         $expected = @(
             'Get-BcDockyardApiInfo', 'Get-BcDockyardApp', 'Get-BcDockyardContainer', 'Get-BcDockyardContainerLog',
-            'Get-BcDockyardContainerStatus', 'Get-BcDockyardEventLogError', 'Restart-BcDockyardContainer', 'Stop-BcDockyardContainer'
+            'Get-BcDockyardContainerStatus', 'Get-BcDockyardEventLogError', 'Restart-BcDockyardContainer', 'Stop-BcDockyardContainer',
+            'Get-BcDockyardInstallPlan', 'Get-BcDockyardUninstallPlan', 'Invoke-BcDockyardInstall', 'Invoke-BcDockyardUninstall'
         )
         $actual = @((Get-Command -Module BcDockyard).Name | Sort-Object)
-        ($actual -join ',') | Should -Be ($expected -join ',')
+        (@($expected | Sort-Object) -join ',') | Should -Be ($actual -join ',')
     }
 
     It 'does not export any excluded operation (plan 5.5)' {

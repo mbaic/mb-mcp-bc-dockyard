@@ -15,7 +15,8 @@ function Import-BcDockyardForTest {
 function Remove-BcDockyardForTest {
     Get-Module BcDockyard | Remove-Module -Force
     foreach ($name in 'Get-BcContainers', 'Get-BcContainerAppInfo', 'Remove-BcContainerSession', 'Get-BcContainerServerConfiguration',
-        'Invoke-ScriptInBcContainer', 'Get-BcContainerIpAddress', 'Restart-BcContainer', 'Stop-BcContainer') {
+        'Invoke-ScriptInBcContainer', 'Get-BcContainerIpAddress', 'Restart-BcContainer', 'Stop-BcContainer',
+        'UnInstall-BcContainerApp', 'UnPublish-BcContainerApp', 'Publish-BcContainerApp', 'Sort-AppFilesByDependencies', 'Get-AppJsonFromAppFile') {
         Remove-Item -Path "Function:\$name" -ErrorAction SilentlyContinue
     }
 }
