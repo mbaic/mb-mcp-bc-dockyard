@@ -37,7 +37,7 @@ The server reuses the proven logic of `reference/Admin.Containers.AsMenu.ps1` (a
 Copilot client (VS Code / CLI / Copilot app)
         │  stdio JSON-RPC (MCP)
         ▼
-BcDockyard.Mcp.exe  (.NET 11, fallback .NET 10; ModelContextProtocol 2.4.1)
+bc-dockyard (BcDockyard.Mcp; .NET tool + MCP server package; .NET 11, fallback .NET 10; ModelContextProtocol 2.4.1)
   ├─ Tools (14, validated inputs, typed results)
   ├─ JobManager (in-memory async jobs for long operations)
   ├─ Concurrency guard (global limit + per-container lock for state changes)
@@ -70,7 +70,8 @@ Key rules:
 │   │   ├── BcDockyard.psm1
 │   │   └── Invoke-BcDockyardOperation.ps1      # child-process entry point (runner)
 │   └── BcDockyard.Mcp/                      # C# MCP server
-│       ├── BcDockyard.Mcp.csproj
+│       ├── BcDockyard.Mcp.csproj                 # PackAsTool, ToolCommandName bc-dockyard, PackageType McpServer
+│       ├── .mcp/server.json                     # NuGet MCP server metadata (packed to /.mcp/)
 │       ├── Program.cs
 │       ├── Options/ServerOptions.cs
 │       ├── Validation/InputValidator.cs
@@ -358,7 +359,7 @@ If any name differs, use the verified 2.4.1 API and note the difference. Do not 
 |---|---|---|
 | `BCDOCKYARD_POWERSHELL` | `auto` | `auto` → newest PowerShell 7 ≥ 7.6, else Windows PowerShell 5.1, with the per-call fallback rules of §7.6. `pwsh` → PowerShell 7 only (no fallback). `powershell` → Windows PowerShell 5.1 only. Anything else → startup error. |
 | `BCDOCKYARD_PWSH_PATH` | (auto-detect) | Optional explicit path to `pwsh.exe`. |
-| `BCDOCKYARD_MODULE_PATH` | `<exe dir>\ps` | Folder containing `BcDockyard.psd1` and the runner. |
+| `BCDOCKYARD_MODULE_PATH` | `<AppContext.BaseDirectory>\ps` | Folder containing `BcDockyard.psd1` and the runner. |
 | `BCDOCKYARD_DEFAULT_TENANT` | `default` | Used when `tenant` is omitted. |
 | `BCDOCKYARD_TIMEOUT_SECONDS` | `120` | Synchronous tool timeout. |
 | `BCDOCKYARD_JOB_TIMEOUT_SECONDS` | `1800` | Job timeout. |
@@ -440,25 +441,29 @@ Each tool method:
 
 ## 8. Configuration and distribution (docs/configuration.md)
 
-### 8.1 Build and install
+### 8.1 Package and install
 
-Primary (.NET 11):
-```powershell
-dotnet publish src/BcDockyard.Mcp -c Release -f net11.0 -r win-x64 --self-contained false -o C:\Tools\bc-dockyard
-```
-Fallback (.NET 10 runtime only):
-```powershell
-dotnet publish src/BcDockyard.Mcp -c Release -f net10.0 -r win-x64 --self-contained false -o C:\Tools\bc-dockyard
-```
-No-runtime option: add `--self-contained true` (larger output, no .NET runtime needed on the machine; recommended when the target runtime is uncertain).
+`BcDockyard.Mcp` is packaged as a **.NET tool that is also an MCP server package** (Microsoft guidance "MCP servers in NuGet packages", verified in Phase 0.5, `docs/decisions.md` D16):
+- csproj: `PackAsTool=true`, `ToolCommandName=bc-dockyard`, `PackageType` = `DotnetTool;McpServer`, `PackageReadmeFile`, and `.mcp/server.json` packed to `/.mcp/` (registry `nuget`, transport `stdio`). The PowerShell module (`src/BcDockyard/**`) is packed into the tool as `ps\` for both target frameworks (`net11.0;net10.0`, framework-dependent, RID-agnostic package; the SDK picks the most appropriate target framework on install).
+- Package id `BcDockyard.Mcp`, SemVer version (pre-1.0 until released). Where the package is published (NuGet.org or a private feed) is decided at release time (§11 Phase 7).
 
-The csproj copies `src/BcDockyard/**` to `ps\` in the output for both targets.
+**Standard install** (needs the .NET SDK 10 or 11; the tool lands in `%USERPROFILE%\.dotnet\tools`, which the SDK adds to the user's `PATH`):
+```powershell
+dotnet tool install -g BcDockyard.Mcp          # add --add-source <folder or feed> for a local/private package
+dotnet tool update -g BcDockyard.Mcp           # upgrade
+```
+Build the package from source: `dotnet pack src/BcDockyard.Mcp -c Release -o artifacts`.
+
+**Fallback without .NET SDK** (release zip, self-contained, no runtime needed): extract the release asset `bc-dockyard-win-x64.zip` to `%LOCALAPPDATA%\Programs\bc-dockyard`. The zip is produced with `dotnet publish src/BcDockyard.Mcp -c Release -f net11.0 -r win-x64 --self-contained true -o <dir>` (the `net10.0` build is the fallback if the .NET 11 SDK is not available to the build).
+
+**Where things live:** program files in the tool store (`%USERPROFILE%\.dotnet\tools\.store\...`) or `%LOCALAPPDATA%\Programs\bc-dockyard`; **data, logs and audit stay in `%LOCALAPPDATA%\bc-dockyard`** in both cases. The PowerShell module is found next to the server assembly (`AppContext.BaseDirectory\ps`).
 
 ### 8.2 Register once through Copilot CLI (serves VS Code, CLI and the Copilot app)
 
 ```powershell
-copilot mcp add bc-dockyard -- C:\Tools\bc-dockyard\BcDockyard.Mcp.exe
+copilot mcp add bc-dockyard -- bc-dockyard
 ```
+For the zip fallback register the executable path instead: `copilot mcp add bc-dockyard -- "$env:LOCALAPPDATA\Programs\bc-dockyard\BcDockyard.Mcp.exe"`.
 
 This writes `~/.copilot/mcp-config.json`, which all three clients read. Equivalent file content (use it to add `env` values):
 
@@ -467,7 +472,7 @@ This writes `~/.copilot/mcp-config.json`, which all three clients read. Equivale
   "mcpServers": {
     "bc-dockyard": {
       "type": "stdio",
-      "command": "C:\\Tools\\bc-dockyard\\BcDockyard.Mcp.exe",
+      "command": "bc-dockyard",
       "args": [],
       "env": { "BCDOCKYARD_POWERSHELL": "auto" },
       "tools": ["*"]
@@ -475,6 +480,8 @@ This writes `~/.copilot/mcp-config.json`, which all three clients read. Equivale
   }
 }
 ```
+
+If a client cannot resolve `bc-dockyard` (it was started before the `PATH` update, or it does not inherit the user `PATH`), restart it or use the absolute path of the shim in `%USERPROFILE%\.dotnet\tools\bc-dockyard.exe`.
 
 Do **not** use `.vscode/mcp.json` (deprecated for Copilot and not read by Copilot CLI). In VS Code the Copilot harness must be active (default in current versions).
 
@@ -487,7 +494,7 @@ Do **not** use `.vscode/mcp.json` (deprecated for Copilot and not read by Copilo
 
 ### 8.4 Prerequisites (document)
 
-Windows with Docker (Windows containers), BcContainerHelper 6.x, **PowerShell 7.6+ recommended** (Windows PowerShell 5.1 is the built-in fallback), **.NET 11 runtime** (or .NET 10 with the fallback build, or a self-contained build), Copilot CLI (for registration), and a one-time `Check-BcContainerHelperPermissions -Fix` (elevated) so the non-elevated server can use Docker and BcContainerHelper.
+Windows with Docker (Windows containers), BcContainerHelper 6.x, **PowerShell 7.6+ recommended** (Windows PowerShell 5.1 is the built-in fallback), the **.NET SDK 10 or 11** (for `dotnet tool install`; or the self-contained release zip, which needs neither SDK nor runtime), Copilot CLI (for registration), and a one-time `Check-BcContainerHelperPermissions -Fix` (elevated) so the non-elevated server can use Docker and BcContainerHelper.
 
 ---
 
@@ -537,7 +544,7 @@ Windows with Docker (Windows containers), BcContainerHelper 6.x, **PowerShell 7.
 Use a **throwaway container** for steps involving uninstall/install.
 
 On a Windows machine with at least one test container:
-1. Publish (§8.1), register (§8.2).
+1. Pack and install the tool (`dotnet pack`, `dotnet tool install -g BcDockyard.Mcp --add-source artifacts`), check `bc-dockyard` resolves on `PATH`, register (§8.2).
 2. Copilot CLI: `/mcp` shows `bc-dockyard` connected; ask "list my BC containers"; ask "show the status of bcdev" → the agent must still call `list_containers`, show the numbered list and ask (or the client shows the server's selection prompt); answer "2 and 3" → status for both; ask for apps, event log errors and API info of a named container; ask "logs of all containers".
 3. VS Code: agent mode tools picker lists `bc-dockyard` tools; repeat 2–3 prompts.
 4. Copilot app: Customize → MCP → Installed shows `bc-dockyard`; local session ("This computer"); repeat a prompt.
@@ -548,7 +555,7 @@ On a Windows machine with at least one test container:
 9. Non-elevated without permission fix → actionable hint returned.
 10. Startup log (stderr / client MCP output) shows the selected PowerShell host; results show `psHost`.
 11. `BCDOCKYARD_POWERSHELL=powershell` → repeat step 2 on 5.1. If PowerShell 7 is installed, `BCDOCKYARD_POWERSHELL=pwsh` → repeat step 2.
-12. Run the .NET 10 fallback build once (§8.1) and repeat step 2.
+12. On a machine with only the .NET 10 SDK, install the tool and repeat step 2 (checks target-framework selection); then try the self-contained zip fallback (§8.1) on a machine without .NET and repeat step 2.
 
 ---
 
@@ -564,7 +571,7 @@ Triggers (`ci.yml`): `push` to `main` and `feature/**`, `pull_request`, `workflo
 | `ci.yml` / `powershell-static` | Parse all `.ps1/.psm1/.psd1` under `src/` and `tests/` with the PowerShell parser on 5.1 **and** 7; assert UTF-8 BOM; PSScriptAnalyzer (pinned) on `src/BcDockyard` (errors fail, warnings annotated; exclude `PSAvoidUsingWriteHost` only if used). |
 | `ci.yml` / `pester` (matrix: `powershell` = 5.1, `pwsh` = **PowerShell 7.6 LTS installed explicitly**, latest 7.6.x, installer verified against the release SHA-256; fail if `pwsh` < 7.6 or a preview) | Install pinned Pester (≥ 5.5); run `tests/BcDockyard.Tests` excluding the contract file; JUnit results uploaded. |
 | `ci.yml` / `contract` (matrix: `powershell`, `pwsh` 7.6 installed explicitly) | Install pinned Pester + pinned BcContainerHelper; run the contract tests in both hosts. |
-| `ci.yml` / `dotnet` (matrix: `net11.0`, `net10.0`) | `actions/setup-dotnet` installing both `11.0.x` and `10.0.x`; `dotnet restore --locked-mode`, `dotnet build -c Release` (warnings as errors, NuGet audit), `dotnet test -c Release -f <tfm>` (includes smoke tests); `dotnet publish -f <tfm> -r win-x64 --no-restore` and verify the `ps\` folder is present in output. |
+| `ci.yml` / `dotnet` (matrix: `net11.0`, `net10.0`) | `actions/setup-dotnet` installing both `11.0.x` and `10.0.x`; `dotnet restore --locked-mode`, `dotnet build -c Release` (warnings as errors, NuGet audit), `dotnet test -c Release -f <tfm>` (includes smoke tests); `dotnet publish -f <tfm> -r win-x64 --no-restore` and verify the `ps\` folder is present in output; `dotnet pack --no-restore` and verify the package: package types `DotnetTool` and `McpServer`, tool command `bc-dockyard`, `.mcp/server.json` (version equals the package version), README, and `ps\` inside `tools/<tfm>/any/` for both target frameworks. |
 | `codeql.yml` / `analyze` (C#, Actions) | CodeQL on push/PR to `main` and weekly; `security-events: write` for this job only; GHAS gate. |
 | `dependency-review.yml` | On PRs: `actions/dependency-review-action`, fail on high/critical; GHAS gate. |
 | `contract-drift.yml` | Weekly: contract tests against the **latest** BcContainerHelper in both hosts; **report only** (never blocks PRs). |
@@ -586,7 +593,7 @@ Each phase ends with green local tests and green CI.
 | **4. Read-only tools** | `list_containers`, `get_container_status`, `get_container_logs`, `get_event_log_errors`, `get_api_access_info`, `list_apps`. | Smoke test lists them with correct annotations; manual check on a real container (if available). |
 | **5. Container job tools** | `restart_container`, `stop_container`, `get_job_status`, `list_jobs`. | Job and lock tests green; smoke test covers them. |
 | **6. App tools** | `preview_uninstall_apps`, `uninstall_apps`, `preview_install_apps`, `install_apps` with the preview → apply pattern (§5.4). | Plan, fingerprint and apply tests green; smoke test asserts the full 14-tool set, annotations and excluded names. |
-| **7. Docs & release** | `README.md` (what, prerequisites, install, register via Copilot CLI, tool list, safety model incl. preview → apply, PowerShell/.NET fallback behaviour, limitations), `docs/configuration.md`, `docs/tools.md`, `docs/testing-checklist.md`, `docs/release-checklist.md` (incl. the "Before going public" section), `docs/security.md` completed; SBOM and checksums for releases; publish instructions. | Docs match behaviour; checklists executed or explicitly marked pending; every "Before going public" item done before the repository is made public. |
+| **7. Docs & release** | `README.md` (what, prerequisites, install, register via Copilot CLI, tool list, safety model incl. preview → apply, PowerShell/.NET fallback behaviour, limitations), `docs/configuration.md`, `docs/tools.md`, `docs/testing-checklist.md`, `docs/release-checklist.md` (incl. the "Before going public" section), `docs/security.md` completed; install and pack instructions (§8); release zip, SBOM and SHA-256 checksums for the nupkg and the zip. | Docs match behaviour; checklists executed or explicitly marked pending; every "Before going public" item done before the repository is made public. |
 
 ---
 

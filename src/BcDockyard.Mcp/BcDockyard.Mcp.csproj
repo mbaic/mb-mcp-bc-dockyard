@@ -4,8 +4,24 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>BcDockyard.Mcp</RootNamespace>
     <AssemblyName>BcDockyard.Mcp</AssemblyName>
-    <!-- Part of the restore graph so the lock file covers `dotnet publish -r win-x64` (locked mode). -->
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- Part of the restore graph so the lock file covers `dotnet publish -r win-x64` (locked mode).
+         Not set while packing: RuntimeIdentifiers would make `dotnet pack` create RID-specific tool packages. -->
+    <RuntimeIdentifiers Condition="'$(_IsPacking)' != 'true'">win-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <!-- Packaged as a .NET tool that is also an MCP server package (docs/decisions.md D16). -->
+  <PropertyGroup>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>bc-dockyard</ToolCommandName>
+    <PackageType>DotnetTool;McpServer</PackageType>
+    <PackageId>BcDockyard.Mcp</PackageId>
+    <Version>0.1.0-preview.1</Version>
+    <Description>Local MCP server to inspect and operate Business Central Docker containers through BcContainerHelper.</Description>
+    <PackageTags>MCP;server;stdio;BusinessCentral;BcContainerHelper;Docker</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/mbaic/mb-mcp-bc-dockyard</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/mbaic/mb-mcp-bc-dockyard</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,10 +32,16 @@
 
   <!-- Ship the PowerShell module next to the exe in ps\ (build and publish, both targets). -->
   <ItemGroup>
-    <Content Include="..\BcDockyard\**\*" Link="ps\%(RecursiveDir)%(Filename)%(Extension)">
+    <Content Include="..\BcDockyard\**\*" Link="ps\%(RecursiveDir)%(Filename)%(Extension)" Pack="false">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+  </ItemGroup>
+
+  <!-- NuGet MCP server metadata and README inside the package. -->
+  <ItemGroup>
+    <None Include=".mcp\server.json" Pack="true" PackagePath="/.mcp/" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
 </Project>

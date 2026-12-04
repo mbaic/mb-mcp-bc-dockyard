@@ -19,5 +19,6 @@ The repository stays private until everything is production-ready and tested. Co
 
 - [ ] `CHANGELOG.md` updated, SemVer version set.
 - [ ] CI green on `main` (all jobs, net11.0 and net10.0, PowerShell 7.6 and 5.1).
-- [ ] Release build is deterministic; SBOM (CycloneDX or Microsoft.Sbom.Tool) and SHA-256 checksums are attached to the release (plan 13.7).
+- [ ] Package id and publishing target (NuGet.org or a private feed) decided; `.mcp/server.json` name/version correct; `dotnet tool install -g BcDockyard.Mcp` and `copilot mcp add bc-dockyard -- bc-dockyard` verified from the published package.
+- [ ] Release build is deterministic; SBOM (CycloneDX or Microsoft.Sbom.Tool) and SHA-256 checksums are attached to the release, together with the nupkg and the self-contained zip `bc-dockyard-win-x64.zip` (plan 13.7, 8.1).
 - [ ] Code signing: optional for v1; document the decision.

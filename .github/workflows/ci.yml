@@ -137,3 +137,10 @@ jobs:
             if (-not (Test-Path (Join-Path $psDir $f))) { throw "Missing ps\$f in publish output." }
           }
           Write-Host 'ps folder present in publish output.'
+      - name: Pack and verify the tool package
+        if: matrix.tfm == 'net11.0'
+        shell: pwsh
+        run: |
+          dotnet pack src/BcDockyard.Mcp -c Release --no-restore -o "$env:RUNNER_TEMP/packages"
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet pack failed.' }
+          ./.github/scripts/Test-ToolPackage.ps1 -PackageDir "$env:RUNNER_TEMP/packages"
