@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="900" height="360" viewBox="0 0 900 360" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <title>bc-dockyard architecture: Copilot to MCP server to BcContainerHelper to local BC containers</title>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#57606a"/></marker></defs>
+  <rect width="900" height="360" rx="10" fill="#fff" stroke="#d0d7de"/>
+  <g stroke="#57606a" stroke-width="1.5" marker-end="url(#a)" fill="none">
+    <path d="M190 120H230"/><path d="M450 120H490"/><path d="M670 120H710"/>
+  </g>
+  <rect x="20" y="70" width="170" height="100" rx="8" fill="#ddf4ff" stroke="#54aeff"/>
+  <text x="105" y="105" text-anchor="middle" font-weight="600">Copilot agent</text>
+  <text x="105" y="126" text-anchor="middle" font-size="12" fill="#57606a">VS Code, CLI, app</text>
+  <text x="105" y="146" text-anchor="middle" font-size="12" fill="#57606a">no shell access</text>
+  <rect x="230" y="50" width="220" height="140" rx="8" fill="#f3ecff" stroke="#a475f9"/>
+  <text x="340" y="78" text-anchor="middle" font-weight="600">bc-dockyard (C#, .NET 10)</text>
+  <text x="340" y="102" text-anchor="middle" font-size="12" fill="#57606a">MCP over stdio, 14 tools</text>
+  <text x="340" y="122" text-anchor="middle" font-size="12" fill="#57606a">container selection check</text>
+  <text x="340" y="142" text-anchor="middle" font-size="12" fill="#57606a">plans, limits, redaction</text>
+  <text x="340" y="162" text-anchor="middle" font-size="12" fill="#57606a">audit log (fail closed)</text>
+  <rect x="490" y="70" width="180" height="100" rx="8" fill="#fff8c5" stroke="#d4a72c"/>
+  <text x="580" y="105" text-anchor="middle" font-weight="600">Windows PowerShell 5.1</text>
+  <text x="580" y="126" text-anchor="middle" font-size="12" fill="#57606a">child process, fixed</text>
+  <text x="580" y="146" text-anchor="middle" font-size="12" fill="#57606a">operations, no free text</text>
+  <rect x="710" y="50" width="170" height="140" rx="8" fill="#dafbe1" stroke="#4ac26b"/>
+  <text x="795" y="86" text-anchor="middle" font-weight="600">BcContainerHelper</text>
+  <text x="795" y="108" text-anchor="middle" font-size="12" fill="#57606a">then Docker, then</text>
+  <text x="795" y="128" text-anchor="middle" font-size="12" fill="#57606a">local Business Central</text>
+  <text x="795" y="148" text-anchor="middle" font-size="12" fill="#57606a">containers (Windows)</text>
+  <!-- patterns -->
+  <text x="20" y="226" font-weight="600">Tool patterns</text>
+  <g font-size="12">
+    <rect x="20" y="238" width="205" height="100" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="32" y="260" font-weight="600">Read-only</text>
+    <text x="32" y="280" fill="#57606a">list_containers, status,</text><text x="32" y="298" fill="#57606a">logs, event log, API info,</text><text x="32" y="316" fill="#57606a">list_apps, jobs</text>
+    <rect x="240" y="238" width="205" height="100" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="252" y="260" font-weight="600">Preview (no change)</text>
+    <text x="252" y="280" fill="#57606a">preview_install_apps,</text><text x="252" y="298" fill="#57606a">preview_uninstall_apps</text>
+    <rect x="460" y="238" width="205" height="100" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="472" y="260" font-weight="600">Approval, then apply</text>
+    <text x="472" y="280" fill="#57606a">install_apps, uninstall_apps</text><text x="472" y="298" fill="#57606a">planId only, single use,</text><text x="472" y="316" fill="#57606a">one confirmation</text>
+    <rect x="680" y="238" width="200" height="100" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="692" y="260" font-weight="600">Direct write</text>
+    <text x="692" y="280" fill="#57606a">restart_container,</text><text x="692" y="298" fill="#57606a">stop_container</text><text x="692" y="316" fill="#57606a">one container, listed first</text>
+  </g>
+</svg>

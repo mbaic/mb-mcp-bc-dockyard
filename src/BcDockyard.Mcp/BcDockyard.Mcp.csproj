@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>BcDockyard.Mcp</RootNamespace>
+    <AssemblyName>BcDockyard.Mcp</AssemblyName>
+    <!-- Runs on any newer installed runtime (for example only .NET 11) when built for net10.0 and installed as a tool. -->
+    <RollForward>Major</RollForward>
+    <!-- Part of the restore graph so the lock file covers `dotnet publish -r win-x64` (locked mode).
+         Not set while packing: RuntimeIdentifiers would make `dotnet pack` create RID-specific tool packages. -->
+    <RuntimeIdentifiers Condition="'$(_IsPacking)' != 'true'">win-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <!-- Test hooks (D60): the BCDOCKYARD_TESTONLY_* variables exist only in a build made with -p:BcDockyardTestHooks=true (CI and local
+       test runs). dotnet pack and release.yml never set it; Test-ToolPackage.ps1 fails when the packed DLL contains one. -->
+  <PropertyGroup Condition="'$(BcDockyardTestHooks)' == 'true'">
+    <DefineConstants>$(DefineConstants);TEST_HOOKS</DefineConstants>
+  </PropertyGroup>
+
+  <!-- Packaged as a .NET tool that is also an MCP server package (docs/decisions.md D16). -->
+  <PropertyGroup>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>bc-dockyard</ToolCommandName>
+    <PackageType>DotnetTool;McpServer</PackageType>
+    <PackageId>BcDockyard.Mcp</PackageId>
+    <Version>0.1.0-preview.1</Version>
+    <Description>Local MCP server to inspect and operate Business Central Docker containers through BcContainerHelper.</Description>
+    <PackageTags>MCP;server;stdio;BusinessCentral;BcContainerHelper;Docker</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Copyright>Copyright (c) 2026 Milos Baic</Copyright>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/mbaic/mb-mcp-bc-dockyard</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/mbaic/mb-mcp-bc-dockyard</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <!-- NU5111: NuGet warns that .ps1 files under tools\ are not install scripts. Intended: ps\ is our module folder,
+         and dotnet tool packages never run NuGet install scripts. -->
+    <NoWarn>$(NoWarn);NU5111</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Pinned exactly; see docs/decisions.md. -->
+    <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+  </ItemGroup>
+
+  <!-- Ship the PowerShell module next to the exe in ps\ (build and publish). -->
+  <ItemGroup>
+    <Content Include="..\BcDockyard\**\*" Link="ps\%(RecursiveDir)%(Filename)%(Extension)" Pack="false">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- NuGet MCP server metadata and README inside the package. -->
+  <ItemGroup>
+    <None Include=".mcp\server.json" Pack="true" PackagePath="/.mcp/" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="/" />
+    <!-- The Agent Skill rides in the tool package (D63), so installing the tool is the only download. -->
+    <None Include="..\..\skills\bc-dockyard\SKILL.md" Pack="true" PackagePath="tools/$(TargetFramework)/any/skills/bc-dockyard/" />
+  </ItemGroup>
+
+</Project>

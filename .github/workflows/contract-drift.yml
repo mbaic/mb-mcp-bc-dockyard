@@ -1,0 +1,28 @@
+name: Contract drift (latest BcContainerHelper)
+
+# Report-only: runs the contract tests against the LATEST BcContainerHelper to detect drift early.
+# Never required for PRs; a failure here means a pin refresh and/or module update should be looked at.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract-latest:
+    name: contract-latest
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install BcContainerHelper (latest)
+        run: ./.github/scripts/Install-PinnedModule.ps1 -Name BcContainerHelper -Latest
+      - name: Run contract tests
+        run: ./.github/scripts/Invoke-PesterSuite.ps1 -Suite contract -ResultPath "$env:RUNNER_TEMP/contract-latest.xml"

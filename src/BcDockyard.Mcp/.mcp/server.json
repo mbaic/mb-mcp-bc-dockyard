@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "description": "Local MCP server to inspect and operate Business Central Docker containers through BcContainerHelper.",
+  "name": "io.github.mbaic/bc-dockyard",
+  "version": "0.1.0-preview.1",
+  "packages": [
+    {
+      "registryType": "nuget",
+      "identifier": "BcDockyard.Mcp",
+      "version": "0.1.0-preview.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [],
+      "environmentVariables": []
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/mbaic/mb-mcp-bc-dockyard",
+    "source": "github"
+  }
+}

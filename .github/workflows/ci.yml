@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feature/**', 'claude/**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:   # the release workflow runs the full suite before it builds anything
+
+permissions:
+  contents: read
+
+# github.workflow is the caller's name when called from the release, so a push to main never cancels a release's test run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: secret-scan (gitleaks, full history)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks (pinned, SHA-256 verified)
+        shell: pwsh
+        run: ./.github/scripts/Invoke-Gitleaks.ps1
+
+  powershell-static:
+    name: powershell-static
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Parse files and assert UTF-8 BOM
+        run: ./.github/scripts/Test-PowerShellStatic.ps1
+      - name: PSScriptAnalyzer
+        run: ./.github/scripts/Invoke-PSScriptAnalyzer.ps1
+
+  pester:
+    name: pester
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run unit and runner tests
+        run: ./.github/scripts/Invoke-PesterSuite.ps1 -Suite unit -ResultPath "$env:RUNNER_TEMP/pester.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pester
+          path: ${{ runner.temp }}/pester.xml
+
+  contract:
+    name: contract
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install BcContainerHelper (pinned)
+        run: ./.github/scripts/Install-PinnedModule.ps1 -Name BcContainerHelper
+      - name: Run contract tests
+        run: ./.github/scripts/Invoke-PesterSuite.ps1 -Suite contract -ResultPath "$env:RUNNER_TEMP/contract.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: contract
+          path: ${{ runner.temp }}/contract.xml
+
+  dotnet:
+    name: dotnet
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+      - run: dotnet --info
+      - run: dotnet restore --locked-mode
+      - run: dotnet build -c Release --no-restore -p:BcDockyardTestHooks=true
+      - run: dotnet test -c Release --no-build
+      - name: Publish and verify ps folder
+        shell: pwsh
+        run: |
+          dotnet publish src/BcDockyard.Mcp -c Release -r win-x64 --self-contained false --no-restore -o "$env:RUNNER_TEMP/publish"
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+          $psDir = Join-Path "$env:RUNNER_TEMP/publish" 'ps'
+          foreach ($f in 'BcDockyard.psd1', 'BcDockyard.psm1', 'Invoke-BcDockyardOperation.ps1') {
+            if (-not (Test-Path (Join-Path $psDir $f))) { throw "Missing ps\$f in publish output." }
+          }
+          Write-Host 'ps folder present in publish output.'
+      - name: Pack and verify the tool package
+        shell: pwsh
+        run: |
+          dotnet pack src/BcDockyard.Mcp -c Release --no-restore -o "$env:RUNNER_TEMP/packages"
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet pack failed.' }
+          ./.github/scripts/Test-ToolPackage.ps1 -PackageDir "$env:RUNNER_TEMP/packages"
+      - name: Upload the tool package (for local testing, docs/testing-checklist.md)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bc-dockyard-tool-package
+          path: ${{ runner.temp }}/packages/BcDockyard.Mcp.*.nupkg
+          if-no-files-found: error
+          retention-days: 30
